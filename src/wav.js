@@ -1,7 +1,7 @@
 'use strict';
 // Minimal RIFF/WAVE reader/writer for the standalone harness and tests.
 // Supports PCM 16/24/32-bit integer and 32-bit IEEE float, mono or stereo.
-// Never overwrites an existing output file unless force is explicit.
+// Never overwrites an existing output file.
 
 const fs = require('fs');
 const path = require('path');

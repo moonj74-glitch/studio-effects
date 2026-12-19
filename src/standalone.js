@@ -52,8 +52,6 @@ function main(argv) {
   // Flush the effect tail with silence so reverb/delay tails are rendered.
   const tail = fx.tailSamples | 0;
   if (tail > 0) {
-    const silenceL = new Float32Array(Math.min(BLOCK, tail));
-    const silenceR = wav.right ? new Float32Array(silenceL.length) : null;
     let remaining = tail;
     const outL = [], outR = wav.right ? [] : null;
     while (remaining > 0) {

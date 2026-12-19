@@ -58,7 +58,7 @@ and prints a JSON summary (peaks, frames, applied parameters).
 ## Tests
 
 ```
-node --test tests/        # 113 tests, all passing (Node >= 20)
+node --test tests/        # 117 tests, all passing (Node >= 20)
 ```
 
 Coverage: per-effect contract shape, parameter clamping, determinism after
@@ -69,9 +69,14 @@ CLI end-to-end including all refusal paths and tail flushing.
 
 ## Independent verification (2026-12-18, synthetic signals only)
 
-- Full suite: **113/113 pass**.
+- Full suite: **113/113 pass** at commit bdfe1fa; re-verified 2026-12-19:
+  **117/117 pass** (116 at HEAD 5267c5d, plus the bundle-overwrite refusal
+  regression test added in this fix).
 - All 15 effects rendered end-to-end through the standalone CLI (exit 0);
   same-path, existing-output and unknown-id refusals all fail closed.
+  Re-verified 2026-12-19: 15/15 renders exit 0 (all outputs finite, tails
+  flushed where tailSamples > 0), 4/4 refusal paths fail closed (same-path,
+  existing-output, unknown-id, bad-param) with files left unchanged.
 - ffmpeg `astats` / SoX `stat` cross-checks agreed with the unit tests, e.g.:
   loudness maximizer on a −40 dBFS tone: RMS −43.0 → −13.2 dB (**+29.8 dB**,
   SoX agreed); delay impulse repeats at exactly 200/400/600 ms with geometric
@@ -81,7 +86,8 @@ CLI end-to-end including all refusal paths and tail flushing.
   0.02 dB; EQ mid +12 dB @1 kHz measured **+12.0 dB** in the 1 kHz band; gate
   closed attenuation exactly −40.0 dB (= `rangeDb`); compressor GR −8.3 dB on a
   −6 dBFS tone at threshold −18 / ratio 4. Evidence in scratch
-  `effects-e2e/` (input/output WAVs, logs).
+  `effects-e2e/` (2026-12-18) and `sectionE-final-verify-1797690986398/`
+  (2026-12-19 re-verification: input/output WAVs, verify-log.json).
 
 ## Blocked: VST3 (Sound Forge first) — DO NOT KNOW
 
@@ -108,7 +114,11 @@ parked with the toolchain question) must match. Fairlight VST3 and Pi LV2
 - Most measurements at 44.1 kHz (some at 48 kHz); other sample rates untested.
 - Behavior for inputs above 0 dBFS unverified; one-knob cores guarantee
   peak ≤ 1 only for |input| ≤ 1. Delay has no output softclip (host
-  gain-staging responsibility); reverb wet path softclips by design.
+  gain-staging responsibility); reverb wet path softclips by design. Drive at
+  default settings (driveDb=12, levelDb=0) can also exceed 0 dBFS — measured
+  output peak 1.12 on the 2026-12-19 synthetic input (input peak 0.55): tanh
+  saturation plus DC-block/tone-filter overshoot, no output limiter; use
+  `levelDb` to compensate (host gain-staging responsibility).
 - Harmonic maximizer and drive generate odd harmonics (drive also even, via
   intentional bias); harmonic maximizer's 2f does not rise (odd-symmetric
   shaper) — documented, not a defect.

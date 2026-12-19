@@ -63,14 +63,15 @@ function main(argv) {
   const out = argv[0];
   const ids = argv.length > 1 ? argv.slice(1) : DEFAULT_IDS;
   if (!out) { console.error('usage: node tools/build-browser-bundle.js <output-file> [effectIds...]'); return 2; }
+  if (fs.existsSync(out)) { console.error('refusing to overwrite existing file: ' + out); return 2; }
   for (const id of ids) {
     if (!fs.existsSync(path.join(CORE, id + '.js'))) { console.error('unknown effect id: ' + id); return 2; }
   }
   const bundle = build(ids);
-  fs.writeFileSync(out, bundle);
+  fs.writeFileSync(out, bundle, { flag: 'wx' }); // fail closed if the file appears meanwhile
   console.log('wrote ' + out + ' (' + Buffer.byteLength(bundle) + ' bytes, effects: ' + ids.join(', ') + ')');
   return 0;
 }
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
-module.exports = { build, DEFAULT_IDS };
+module.exports = { build, main, DEFAULT_IDS };

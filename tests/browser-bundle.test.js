@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { build, DEFAULT_IDS } = require('../tools/build-browser-bundle');
+const { build, main, DEFAULT_IDS } = require('../tools/build-browser-bundle');
 
 // Evaluate the bundle in a fresh-ish global scope, the way a browser would.
 function loadBundle(source) {
@@ -41,4 +41,15 @@ test('generated bundle has no Node APIs (fs/require of core modules outside the 
   assert.ok(!src.includes("require('fs')"), 'no fs');
   assert.ok(!src.includes('process.exit'), 'no process');
   assert.ok(src.includes('globalThis.StudioEffects') || src.includes('global.StudioEffects'));
+});
+
+test('bundle builder refuses to overwrite an existing output file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-effects-bundle-'));
+  const out = path.join(dir, 'bundle.js');
+  assert.equal(main([out]), 0, 'first write succeeds');
+  const before = fs.readFileSync(out);
+  assert.equal(main([out]), 2, 'second write to same path is refused');
+  assert.deepEqual(fs.readFileSync(out), before, 'existing file left unchanged');
+  assert.equal(main([path.join(dir, 'b.js'), 'nonexistent-effect']), 2, 'unknown id refused');
+  assert.ok(!fs.existsSync(path.join(dir, 'b.js')), 'no file written on refusal');
 });
