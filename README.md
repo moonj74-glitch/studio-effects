@@ -89,7 +89,12 @@ CLI end-to-end including all refusal paths and tail flushing.
   `effects-e2e/` (2026-12-18) and `sectionE-final-verify-1797690986398/`
   (2026-12-19 re-verification: input/output WAVs, verify-log.json).
 
-## Blocked: VST3 (Sound Forge first) — DO NOT KNOW
+## Historical: VST3 was blocked (SUPERSEDED 2026-12-19 — see "Native wrappers" below)
+
+> Supersession note (2026-12-19): Jason authorized the one-time C++ build tools and Steinberg VST3 SDK;
+> GPT installed and verified them (MSVC Build Tools + SDK 3cdf9ca5). The vertical slice below now exists.
+> The original blocked inventory is retained unchanged below as history.
+
 
 Read-only inventory of this PC found **no C++ compiler** (MSVC/clang/gcc/MinGW
 absent) and **no VST3 SDK / JUCE / iPlug2 / LV2 headers**; Rust exists but its
@@ -122,3 +127,59 @@ parked with the toolchain question) must match. Fairlight VST3 and Pi LV2
 - Harmonic maximizer and drive generate odd harmonics (drive also even, via
   intentional bias); harmonic maximizer's 2f does not rise (odd-symmetric
   shaper) — documented, not a defect.
+
+## Native wrappers (vertical slice: tremolo, 2026-12-19)
+
+One shared C++ DSP engine, several wrappers — the design from the Muse Effects
+conversation, first slice built and verified on this PC.
+
+- `native/src/dsp_engine.h` — the shared engine (`se::TremoloEngine` + `se::Lfo`),
+  mirroring `src/core/tremolo.js` and the `LFO` in `src/core/dsp-util.js` exactly:
+  same parameter ranges/defaults/clamping, same LFO phase convention (phase
+  advances before the sine is evaluated), same double-precision gain math with
+  float32 sample storage.
+- `native/src/standalone_main.cpp` + `native/src/wav_min.h` — native standalone
+  CLI mirroring `node src/standalone.js` (same usage, same exit codes
+  observably, same float32 WAV I/O, never overwrites input or existing output).
+- `native/vst3/` — a real VST3 plugin (`SeTremoloEffect`, SingleComponentEffect,
+  stereo/mono, 32-bit float only, no custom GUI) built against the official
+  Steinberg VST3 SDK 3.8.1 at the GPT-verified toolchain path; fixed class UID
+  b8b794a9-11e4-45e9-9a8a-12aae51a96b5; exports GetPluginFactory.
+
+Build (MSVC Build Tools + CMake 4.5.0, both present on this PC):
+- `native\build-native.bat` — standalone CLI only.
+- `native\build-vst3.bat` — standalone + VST3 + smoke exe (passes
+  -DSE_VST3_SDK internally; the SDK path is set inside that batch file).
+
+Verification (all re-runnable via `node --test tests/`):
+- `tests/native-parity.test.js` (7 tests): the native CLI reproduces the JS
+  reference CLI sample-for-sample — measured max abs diff 0 (bit-identical,
+  88,200/88,200 samples at rate=7.5 depth=0.8); depth=0 is bit-exact unity
+  passthrough in both; clamping matches (rate=100→20, depth=-5→0); refusal
+  paths fail closed with matching exit codes and untouched files; mono path
+  matches. Two real bugs were caught by these tests and fixed (JSON escaping
+  of Windows paths in the summary; unknown-parameter exit code now mirrors the
+  JS exception path, exit 1).
+- `tests/native-vst3-smoke.test.js` (2 tests): the built .vst3 passes a no-host
+  smoke test — LoadLibrary, GetPluginFactory export, one class registered as
+  kVstAudioEffectClass, instance created, IComponent / IAudioProcessor /
+  IEditController present, 2 parameters with normalized round-trips, and real
+  audio modulated through process() (0.5 input → 0.25–0.27 output sweep at
+  depth=1).
+
+Deliberate differences from the JS CLI (documented, tested):
+- Non-finite parameter values (NaN/Infinity) are refused with exit 2; JS
+  clamp() would pass NaN through silently.
+- Unknown parameter names exit 1 with the same stderr message as the JS
+  exception path (mirrored, not "improved").
+
+Honest limits:
+- Host loading is NOT claimed: the plugin has not been loaded in SOUND FORGE
+  Audio Studio 17 or Fairlight; no host observation has occurred. The smoke
+  test is binary-level only (no host).
+- 32-bit float processing only; no custom GUI (host generic editor); stereo
+  and mono buses only.
+- LV2 (Pi/PiPedal) not started: no LV2 headers found on this PC.
+- Only tremolo is ported; the other 14 cores remain JS-only.
+- The VST3 state save/load layout (two doubles) is version-1 and unverified
+  in a host.

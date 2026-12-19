@@ -1,0 +1,195 @@
+// VST3 wrapper implementation — adapts the host interface to the shared
+// se::TremoloEngine (native/src/dsp_engine.h). See tremolo_effect.h for scope.
+#include "tremolo_effect.h"
+
+#include <algorithm>
+#include <cstring>
+
+#include "pluginterfaces/base/fstrdefs.h"
+#include "pluginterfaces/base/ibstream.h"
+#include "pluginterfaces/base/ustring.h"
+#include "pluginterfaces/vst/ivstparameterchanges.h"
+
+namespace se {
+
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+
+namespace {
+// Plain<->normalized mapping is owned by the RangeParameter objects; these
+// constants only define the plain ranges (mirrors the JS core exactly).
+constexpr double kRateMin = 0.1;
+constexpr double kRateMax = 20.0;
+constexpr double kRateDefault = 5.0;
+constexpr double kDepthMin = 0.0;
+constexpr double kDepthMax = 1.0;
+constexpr double kDepthDefault = 0.5;
+}  // namespace
+
+//------------------------------------------------------------------------
+SeTremoloEffect::SeTremoloEffect() = default;
+
+//------------------------------------------------------------------------
+tresult PLUGIN_API SeTremoloEffect::initialize(FUnknown* context) {
+  const tresult result = SingleComponentEffect::initialize(context);
+  if (result != kResultOk) return result;
+
+  addAudioInput(USTRING("Stereo In"), SpeakerArr::kStereo);
+  addAudioOutput(USTRING("Stereo Out"), SpeakerArr::kStereo);
+
+  rateParam_ = new RangeParameter(USTRING("Rate"), kParamRate, USTRING("Hz"), kRateMin, kRateMax,
+                                  kRateDefault);
+  depthParam_ = new RangeParameter(USTRING("Depth"), kParamDepth, nullptr, kDepthMin, kDepthMax,
+                                   kDepthDefault);
+  parameters.addParameter(rateParam_);
+  parameters.addParameter(depthParam_);
+  return kResultOk;
+}
+
+//------------------------------------------------------------------------
+tresult PLUGIN_API SeTremoloEffect::terminate() {
+  engine_.reset();
+  return SingleComponentEffect::terminate();
+}
+
+//------------------------------------------------------------------------
+tresult PLUGIN_API SeTremoloEffect::setActive(TBool state) {
+  if (state) {
+    ensureEngine();
+    if (engine_) engine_->reset(); // same reset() semantics as the JS core
+  }
+  return kResultOk;
+}
+
+//------------------------------------------------------------------------
+tresult PLUGIN_API SeTremoloEffect::setBusArrangements(SpeakerArrangement* inputs, int32 numIns,
+                                                        SpeakerArrangement* outputs,
+                                                        int32 numOuts) {
+  // Accept stereo->stereo and mono->mono only; anything else is refused.
+  if (numIns != 1 || numOuts != 1) return kResultFalse;
+  const SpeakerArrangement in = inputs[0];
+  const SpeakerArrangement out = outputs[0];
+  const bool stereoPair = (in == SpeakerArr::kStereo && out == SpeakerArr::kStereo);
+  const bool monoPair = (in == SpeakerArr::kMono && out == SpeakerArr::kMono);
+  if (!stereoPair && !monoPair) return kResultFalse;
+  return SingleComponentEffect::setBusArrangements(inputs, numIns, outputs, numOuts);
+}
+
+//------------------------------------------------------------------------
+tresult PLUGIN_API SeTremoloEffect::canProcessSampleSize(int32 symbolicSampleSize) {
+  // 32-bit float only in this vertical slice (documented in README).
+  return symbolicSampleSize == kSample32 ? kResultOk : kResultFalse;
+}
+
+//------------------------------------------------------------------------
+tresult PLUGIN_API SeTremoloEffect::setupProcessing(ProcessSetup& newSetup) {
+  if (newSetup.symbolicSampleSize != kSample32) return kResultFalse;
+  sampleRate_ = newSetup.sampleRate;
+  ensureEngine();
+  return kResultOk;
+}
+
+//------------------------------------------------------------------------
+void SeTremoloEffect::ensureEngine() {
+  if (sampleRate_ <= 0.0) return; // host has not configured processing yet
+  if (!engine_ || engine_->sampleRate() != sampleRate_) {
+    engine_.reset(new TremoloEngine(sampleRate_));
+    applyParamToEngine(kParamRate);
+    applyParamToEngine(kParamDepth);
+  }
+}
+
+//------------------------------------------------------------------------
+void SeTremoloEffect::applyParamToEngine(ParamID tag) {
+  if (!engine_) return;
+  std::string err;
+  if (tag == kParamRate) engine_->setParameter("rate", rateHz_, &err);
+  else if (tag == kParamDepth) engine_->setParameter("depth", depth_, &err);
+}
+
+//------------------------------------------------------------------------
+tresult PLUGIN_API SeTremoloEffect::setParamNormalized(ParamID tag, ParamValue value) {
+  // Let the base class update the Parameter object (host-visible state),
+  // then push the plain value into the shared engine.
+  const tresult result = SingleComponentEffect::setParamNormalized(tag, value);
+  if (result != kResultTrue && result != kResultOk) return result;
+  if (tag == kParamRate && rateParam_) rateHz_ = rateParam_->toPlain(value);
+  else if (tag == kParamDepth && depthParam_) depth_ = depthParam_->toPlain(value);
+  else return kResultFalse;
+  applyParamToEngine(tag);
+  return kResultOk;
+}
+
+//------------------------------------------------------------------------
+tresult PLUGIN_API SeTremoloEffect::process(ProcessData& data) {
+  if (data.symbolicSampleSize != kSample32) return kInternalError;
+  if (data.numSamples <= 0) return kResultOk;
+
+  // 1) parameter changes for this block (last point wins, like the JS CLI's
+  //    apply-then-process order per block)
+  if (data.inputParameterChanges) {
+    const int32 count = data.inputParameterChanges->getParameterCount();
+    for (int32 i = 0; i < count; ++i) {
+      IParamValueQueue* queue = data.inputParameterChanges->getParameterData(i);
+      if (!queue || queue->getPointCount() <= 0) continue;
+      ParamValue value = 0.0;
+      int32 sampleOffset = 0;
+      if (queue->getPoint(queue->getPointCount() - 1, sampleOffset, value) == kResultOk)
+        setParamNormalized(queue->getParameterId(), value);
+    }
+  }
+
+  if (data.numInputs < 1 || data.numOutputs < 1) return kResultOk;
+  ensureEngine();
+  if (!engine_) return kInternalError;
+
+  AudioBusBuffers& inputs = data.inputs[0];
+  AudioBusBuffers& outputs = data.outputs[0];
+  const int32 channels = std::min(inputs.numChannels, outputs.numChannels);
+  if (channels < 1) return kResultOk;
+  if (!inputs.channelBuffers32 || !outputs.channelBuffers32) return kInternalError;
+
+  float** inCh = inputs.channelBuffers32;
+  float** outCh = outputs.channelBuffers32;
+  const int32 n = data.numSamples;
+
+  // VST3 gives separate in/out buffers; the engine processes in place, so
+  // copy input to output first, then run the engine on the output buffers.
+  for (int32 ch = 0; ch < channels; ++ch) {
+    if (inCh[ch] == nullptr || outCh[ch] == nullptr) continue;
+    if (inCh[ch] != outCh[ch]) std::memcpy(outCh[ch], inCh[ch], sizeof(float) * n);
+  }
+  if (channels >= 2)
+    engine_->process(outCh[0], outCh[1], static_cast<size_t>(n));
+  else
+    engine_->process(outCh[0], nullptr, static_cast<size_t>(n));
+
+  // mark outputs as non-silent (tremolo of silence is silence, but the host
+  // silence flags must not be trusted blindly after processing)
+  outputs.silenceFlags = 0;
+  return kResultOk;
+}
+
+//------------------------------------------------------------------------
+tresult PLUGIN_API SeTremoloEffect::setState(IBStream* state) {
+  // Persist the plain parameter values (version 1 layout: two doubles).
+  double rate = kRateDefault, depth = kDepthDefault;
+  if (state->read(&rate, sizeof(double)) != kResultOk) return kResultFalse;
+  if (state->read(&depth, sizeof(double)) != kResultOk) return kResultFalse;
+  rateHz_ = rate;
+  depth_ = depth;
+  if (rateParam_) rateParam_->setNormalized(rateParam_->toNormalized(rateHz_));
+  if (depthParam_) depthParam_->setNormalized(depthParam_->toNormalized(depth_));
+  applyParamToEngine(kParamRate);
+  applyParamToEngine(kParamDepth);
+  return kResultOk;
+}
+
+//------------------------------------------------------------------------
+tresult PLUGIN_API SeTremoloEffect::getState(IBStream* state) {
+  if (state->write(&rateHz_, sizeof(double)) != kResultOk) return kResultFalse;
+  if (state->write(&depth_, sizeof(double)) != kResultOk) return kResultFalse;
+  return kResultOk;
+}
+
+}  // namespace se

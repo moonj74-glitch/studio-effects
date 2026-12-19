@@ -2,3 +2,4 @@ node_modules/
 *.wav
 !tests/fixtures/*.wav
 .DS_Store
+native/build/

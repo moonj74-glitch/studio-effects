@@ -1,0 +1,96 @@
+# VST3 wrapper target — direct source build against the official VST3 SDK
+# (no add_subdirectory of the SDK; explicit source list keeps the build
+# minimal and auditable). Built only when -DSE_VST3_SDK=<path to vst3sdk>.
+#
+# Output on Windows: se-tremolo-vst3.vst3 (a DLL exporting GetPluginFactory
+# via SMTG_EXPORT_SYMBOL = __declspec(dllexport)).
+#
+# Scope: SingleComponentEffect (processor+controller in one), stereo/mono,
+# 32-bit float only, no custom GUI. Host loading is NOT claimed without
+# observation (see README "VST3 wrapper").
+
+if(NOT SE_VST3_SDK)
+  message(FATAL_ERROR "SE_VST3_SDK not set")
+endif()
+
+set(SDK "${SE_VST3_SDK}")
+
+set(se_vst3_sdk_sources
+    # base
+    ${SDK}/base/source/baseiids.cpp
+    ${SDK}/base/source/fbuffer.cpp
+    ${SDK}/base/source/fdebug.cpp
+    ${SDK}/base/source/fdynlib.cpp
+    ${SDK}/base/source/fobject.cpp
+    ${SDK}/base/source/fstreamer.cpp
+    ${SDK}/base/source/fstring.cpp
+    ${SDK}/base/source/timer.cpp
+    ${SDK}/base/source/updatehandler.cpp
+    ${SDK}/base/thread/source/flock.cpp
+    # pluginterfaces/base
+    ${SDK}/pluginterfaces/base/conststringtable.cpp
+    ${SDK}/pluginterfaces/base/coreiids.cpp
+    ${SDK}/pluginterfaces/base/funknown.cpp
+    ${SDK}/pluginterfaces/base/ustring.cpp
+    # public.sdk/source/common
+    ${SDK}/public.sdk/source/common/commoniids.cpp
+    ${SDK}/public.sdk/source/common/commonstringconvert.cpp
+    ${SDK}/public.sdk/source/common/memorystream.cpp
+    ${SDK}/public.sdk/source/common/pluginview.cpp
+    # public.sdk/source/vst
+    ${SDK}/public.sdk/source/vst/vstaudioeffect.cpp
+    ${SDK}/public.sdk/source/vst/vstbus.cpp
+    ${SDK}/public.sdk/source/vst/vstcomponent.cpp
+    ${SDK}/public.sdk/source/vst/vstcomponentbase.cpp
+    ${SDK}/public.sdk/source/vst/vstinitiids.cpp
+    ${SDK}/public.sdk/source/vst/vstparameters.cpp
+    ${SDK}/public.sdk/source/vst/vstpresetfile.cpp
+    ${SDK}/public.sdk/source/vst/vstsinglecomponenteffect.cpp
+    # public.sdk/source/main (Windows entry: DllMain + module init + factory)
+    ${SDK}/public.sdk/source/main/dllmain.cpp
+    ${SDK}/public.sdk/source/main/moduleinit.cpp
+    ${SDK}/public.sdk/source/main/pluginfactory.cpp
+    # the wrapper itself
+    tremolo_effect.h
+    tremolo_effect.cpp
+    tremolo_entry.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/dsp_engine.h
+)
+
+add_library(se-tremolo-vst3 MODULE ${se_vst3_sdk_sources})
+
+set_target_properties(se-tremolo-vst3 PROPERTIES
+    PREFIX ""
+    SUFFIX ".vst3"
+)
+
+target_include_directories(se-tremolo-vst3 PRIVATE
+    ${SDK}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_definitions(se-tremolo-vst3 PRIVATE
+    WIN32
+    _WINDOWS
+    UNICODE
+    _UNICODE
+    NDEBUG
+)
+
+target_compile_features(se-tremolo-vst3 PRIVATE cxx_std_17)
+
+# Binary-level smoke test (no host): loads the .vst3, calls GetPluginFactory,
+# instantiates the class and checks interfaces + parameter count.
+add_executable(se-vst3-smoke
+    host_smoke.cpp
+    ${SDK}/pluginterfaces/base/coreiids.cpp
+    ${SDK}/base/source/baseiids.cpp
+    ${SDK}/public.sdk/source/vst/vstinitiids.cpp
+)
+target_include_directories(se-vst3-smoke PRIVATE ${SDK})
+target_compile_definitions(se-vst3-smoke PRIVATE WIN32 _WINDOWS UNICODE _UNICODE NDEBUG)
+target_compile_features(se-vst3-smoke PRIVATE cxx_std_17)
+add_dependencies(se-vst3-smoke se-tremolo-vst3)
+
+# VST3 plugins must not link the debug CRT in release builds; keep defaults
+# otherwise (MSVC runtime is fine for a first vertical slice).
