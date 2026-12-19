@@ -12,8 +12,7 @@
 // Fixed class UID: b8b794a9-11e4-45e9-9a8a-12aae51a96b5 (16 bytes, inline)
 BEGIN_FACTORY_DEF(stringCompanyName, "https://jasonmoon.org", "mailto:jason@jasonmoon.org")
 
-DEF_CLASS2(INLINE_UID(0xb8, 0xb7, 0x94, 0xa9, 0x11, 0xe4, 0x45, 0xe9,
-                       0x9a, 0x8a, 0x12, 0xaa, 0xe5, 0x1a, 0x96, 0xb5),
+DEF_CLASS2(INLINE_UID(0xb8b794a9, 0x11e445e9, 0x9a8a12aa, 0xe51a96b5),
            PClassInfo::kManyInstances,     // cardinality
            kVstAudioEffectClass,           // component category (single component: processor+controller)
            stringPluginName,

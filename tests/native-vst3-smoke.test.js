@@ -26,6 +26,11 @@ test('VST3 plugin binary passes the no-host smoke test', skip, () => {
   assert.match(out, /category is kVstAudioEffectClass/);
   assert.match(out, /parameterCount=2/);
   assert.match(out, /tremolo actually modulated the signal/);
+  assert.match(out, /zero-frame flush changed depth/);
+  assert.match(out, /flushed depth=0 is exact passthrough/);
+  assert.match(out, /truncated state refused/);
+  assert.match(out, /nonfinite state refused/);
+  assert.match(out, /null output channel refused/);
 });
 
 test('VST3 plugin exports GetPluginFactory', skip, () => {
@@ -35,4 +40,10 @@ test('VST3 plugin exports GetPluginFactory', skip, () => {
   const r = spawnSync(dumpbin, ['/EXPORTS', PLUGIN], { encoding: 'utf8' });
   assert.equal(r.status, 0, 'dumpbin failed: ' + (r.stderr || ''));
   assert.match(r.stdout, /GetPluginFactory/, 'GetPluginFactory not exported');
+});
+
+test('the Windows VST3 bundle contains the exact smoke-tested binary', skip, () => {
+  const bundle = path.join(ROOT, 'native', 'build', 'vst3', 'package', 'Release',
+    'se-tremolo-vst3.vst3', 'Contents', 'x86_64-win', 'se-tremolo-vst3.vst3');
+  assert.deepEqual(fs.readFileSync(bundle), fs.readFileSync(PLUGIN));
 });

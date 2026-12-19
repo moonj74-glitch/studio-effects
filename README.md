@@ -149,7 +149,7 @@ conversation, first slice built and verified on this PC.
 Build (MSVC Build Tools + CMake 4.5.0, both present on this PC):
 - `native\build-native.bat` — standalone CLI only.
 - `native\build-vst3.bat` — standalone + VST3 + smoke exe (passes
-  -DSE_VST3_SDK internally; the SDK path is set inside that batch file).
+  -DSE_VST3_SDK internally; set SE_VST3_SDK or supply the SDK directory as an argument).
 
 Verification (all re-runnable via `node --test tests/`):
 - `tests/native-parity.test.js` (7 tests): the native CLI reproduces the JS
@@ -160,12 +160,12 @@ Verification (all re-runnable via `node --test tests/`):
   matches. Two real bugs were caught by these tests and fixed (JSON escaping
   of Windows paths in the summary; unknown-parameter exit code now mirrors the
   JS exception path, exit 1).
-- `tests/native-vst3-smoke.test.js` (2 tests): the built .vst3 passes a no-host
+- `tests/native-vst3-smoke.test.js` (3 tests): the built .vst3 passes a no-host
   smoke test — LoadLibrary, GetPluginFactory export, one class registered as
   kVstAudioEffectClass, instance created, IComponent / IAudioProcessor /
   IEditController present, 2 parameters with normalized round-trips, and real
   audio modulated through process() (0.5 input → 0.25–0.27 output sweep at
-  depth=1).
+  depth=1). The corrected factory class ID matches the intended 128-bit UID; zero-frame automation flush, finite normalized parameters, exact state round trip, rejection of truncated or nonfinite state, and invalid audio buffer guards are verified. The Windows VST3 bundle contains the exact smoke-tested DLL.
 
 Deliberate differences from the JS CLI (documented, tested):
 - Non-finite parameter values (NaN/Infinity) are refused with exit 2; JS

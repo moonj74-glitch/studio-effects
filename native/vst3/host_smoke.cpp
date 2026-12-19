@@ -8,11 +8,15 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <cstring>
+#include <limits>
 
 #include "pluginterfaces/base/ipluginbase.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
+#include "public.sdk/source/common/memorystream.h"
+#include "public.sdk/source/vst/hosting/parameterchanges.h"
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
@@ -57,6 +61,8 @@ int main(int argc, char** argv) {
     if (gotInfo) {
       std::printf("class name=%s category=%s\n", info.name, info.category);
       CHECK(std::strcmp(info.category, kVstAudioEffectClass) == 0, "category is kVstAudioEffectClass");
+      const TUID expectedUid = INLINE_UID(0xb8b794a9, 0x11e445e9, 0x9a8a12aa, 0xe51a96b5);
+      CHECK(std::memcmp(info.cid, expectedUid, sizeof(TUID)) == 0, "exact declared stable class UID");
 
       // Instantiate the component and check the required interfaces.
       IAudioProcessor* processor = nullptr;
@@ -124,6 +130,48 @@ int main(int argc, char** argv) {
           std::printf("outL[0]=%f outL[63]=%f\n", outL[0], outL[kN - 1]);
           CHECK(finite, "processed output finite");
           CHECK(modulated, "tremolo actually modulated the signal (depth=1)");
+          // Hosts flush automation even when the transport has no audio frames.
+          ParameterChanges parameterChanges(2);
+          int32 queueIndex = 0;
+          auto* depthQueue = parameterChanges.addParameterData(1001, queueIndex);
+          int32 pointIndex = 0;
+          CHECK(depthQueue && depthQueue->addPoint(0, 0.0, pointIndex) == kResultOk, "construct synthetic depth automation");
+          ProcessData flush;
+          flush.symbolicSampleSize = kSample32;
+          flush.numSamples = 0;
+          flush.numInputs = 0;
+          flush.numOutputs = 0;
+          flush.inputParameterChanges = &parameterChanges;
+          CHECK(processor->process(flush) == kResultOk, "zero-frame parameter flush");
+          CHECK(controller->getParamNormalized(1001) == 0.0, "zero-frame flush changed depth");
+          CHECK(processor->process(data) == kResultOk, "process after flush");
+          bool passthrough = true;
+          for (int i = 0; i < kN; ++i) {
+            passthrough = passthrough && outL[i] == inL[i] && outR[i] == inR[i];
+          }
+          CHECK(passthrough, "flushed depth=0 is exact passthrough");
+
+          // The existing two-double state format stays compatible. Bad reads
+          // must leave both the controller and the audio processor unchanged.
+          MemoryStream state;
+          CHECK(component->getState(&state) == kResultOk && state.getSize() == 2 * sizeof(double), "two-double state saved");
+          CHECK(controller->setParamNormalized(1001, 0.75) == kResultOk, "change depth before restore");
+          CHECK(state.seek(0, IBStream::kIBSeekSet, nullptr) == kResultOk, "rewind state");
+          CHECK(component->setState(&state) == kResultOk, "restore valid state");
+          CHECK(controller->getParamNormalized(1001) == 0.0, "valid restore preserves depth");
+          double partial = 12.0;
+          MemoryStream truncated(&partial, sizeof(partial));
+          CHECK(component->setState(&truncated) != kResultOk, "truncated state refused");
+          CHECK(controller->getParamNormalized(1001) == 0.0, "truncated state preserves prior depth");
+          double invalid[2] = {5.0, std::numeric_limits<double>::quiet_NaN()};
+          MemoryStream malformed(invalid, sizeof(invalid));
+          CHECK(component->setState(&malformed) != kResultOk, "nonfinite state refused");
+          CHECK(controller->getParamNormalized(1001) == 0.0, "nonfinite state preserves prior depth");
+          CHECK(controller->setParamNormalized(1001, std::numeric_limits<double>::quiet_NaN()) != kResultOk, "nonfinite automation refused");
+          CHECK(controller->getParamNormalized(1001) == 0.0, "invalid automation preserves prior depth");
+          outCh[0] = nullptr;
+          CHECK(processor->process(data) != kResultOk, "null output channel refused without dereference");
+          outCh[0] = outL;
           component->setActive(false);
           controller->release();
         }

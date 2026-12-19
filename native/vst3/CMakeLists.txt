@@ -79,10 +79,21 @@ target_compile_definitions(se-tremolo-vst3 PRIVATE
 
 target_compile_features(se-tremolo-vst3 PRIVATE cxx_std_17)
 
+# Keep the binary-level test file and also prepare the standard Windows VST3 bundle.
+set(SE_BUNDLE_DIR "${CMAKE_CURRENT_BINARY_DIR}/package/$<CONFIG>/se-tremolo-vst3.vst3/Contents/x86_64-win")
+add_custom_command(TARGET se-tremolo-vst3 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${SE_BUNDLE_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:se-tremolo-vst3>" "${SE_BUNDLE_DIR}/se-tremolo-vst3.vst3"
+    VERBATIM
+)
+
 # Binary-level smoke test (no host): loads the .vst3, calls GetPluginFactory,
 # instantiates the class and checks interfaces + parameter count.
 add_executable(se-vst3-smoke
     host_smoke.cpp
+    ${SDK}/public.sdk/source/vst/hosting/parameterchanges.cpp
+    ${SDK}/public.sdk/source/common/memorystream.cpp
+    ${SDK}/pluginterfaces/base/funknown.cpp
     ${SDK}/pluginterfaces/base/coreiids.cpp
     ${SDK}/base/source/baseiids.cpp
     ${SDK}/public.sdk/source/vst/vstinitiids.cpp
