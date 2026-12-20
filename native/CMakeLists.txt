@@ -20,3 +20,8 @@ endif()
 # Additional cores use the same utility/engine contract; original Tremolo target remains.
 add_executable(se-effects-standalone src/effects_standalone.cpp)
 target_include_directories(se-effects-standalone PRIVATE src)
+
+option(SE_BUILD_LV2 "Build the optional LV2 effects bundle" OFF)
+if(SE_BUILD_LV2)
+  add_subdirectory(lv2)
+endif()

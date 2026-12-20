@@ -220,3 +220,29 @@ Both are local test builds. The Sound Forge Audio Studio 17 and DaVinci
 Fairlight host acceptance, physical listening, Pi LV2 and PiPedal integration
 are separate remaining work. No plugin is installed or host-verified by these
 binary tests.
+
+## LV2 stage-box candidate (December 19, 2026)
+
+The LV2 adapter packages the same fifteen shared native effects in one bundle,
+with a distinct stable URI for each mono and stereo configuration (30
+descriptors). The generator writes the manifest and generic audio/control port
+metadata from the shared registry. A valid finite control is clamped to its
+range; a disconnected or nonfinite control uses its registry default. Processing
+uses fixed scratch buffers and supports in-place input/output, variable-sized
+blocks and zero-frame control updates. Mono calls the established mono DSP path.
+
+Use a C++17 compiler, CMake and the official LV2 headers (tested with v1.18.10):
+
+    cmake -S native -B native/build-lv2 -DSE_BUILD_LV2=ON -DSE_LV2_INCLUDE_DIR=/path/to/lv2/include
+    cmake --build native/build-lv2 --config Release --target se-lv2-smoke
+
+The bundle is under native/build-lv2/lv2/package/CONFIG/se-effects.lv2
+(CONFIG is Release with the invocation above on a multi-configuration build).
+Run the se-lv2-smoke executable with the bundle's binary path followed by the
+bundle directory. It validates all 30 descriptor URIs, all metadata port
+ranges, 90 descriptor/sample-rate exercises at 44.1, 48 and 96 kHz, in-place
+processing, canaries, changed controls, invalid controls and reconnection.
+The Windows x64 DLL was built and actually loaded in that smoke executable.
+The Pi/Linux shared object, real LV2 host discovery, PiPedal integration, live
+latency, hardware and listening remain independent acceptance steps. No package
+has been installed on a host or Pi. The VST3 targets remain separate.
