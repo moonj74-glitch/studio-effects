@@ -16,3 +16,7 @@ target_include_directories(se-standalone PRIVATE src)
 if(SE_VST3_SDK)
   add_subdirectory(vst3)
 endif()
+
+# Additional cores use the same utility/engine contract; original Tremolo target remains.
+add_executable(se-effects-standalone src/effects_standalone.cpp)
+target_include_directories(se-effects-standalone PRIVATE src)

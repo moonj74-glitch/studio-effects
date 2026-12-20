@@ -183,3 +183,40 @@ Honest limits:
 - Only tremolo is ported; the other 14 cores remain JS-only.
 - The VST3 state save/load layout (two doubles) is version-1 and unverified
   in a host.
+
+## Additional native wrappers (December 19, 2026)
+
+The separate native bundle se-effects-vst3.vst3 registers fourteen classes with
+stable independent class IDs: Sonic Maximizer, Loudness Maximizer, Harmonic
+Maximizer, Bass Enhancer, Chorus, Flanger, Phaser, Vibrato, Delay, Reverb,
+Compressor, Gate, EQ and Drive. The established SE Tremolo bundle, identifier and
+state format remain available. All names identify independently usable effects.
+
+The additional ports use native/src/effect_core.h and the registry shared by
+the new VST3 bundle and the offline se-effects-standalone runner. A local render
+takes input WAV, a new output WAV, an effect ID and optional parameter=value
+arguments. Native output preserves the input and includes the reference
+effect's bounded tail. Parameters and presets follow the existing JavaScript
+reference ranges. VST3 states have a version marker, effect ID, parameter count
+and little-endian plain values on the supported Windows target. State and class
+IDs are fixed for this first candidate. A native wrapper uses the DAW generic
+editor, 32-bit float audio and matched mono or stereo buses. Parameter points
+are applied at their sample offsets using piecewise constant segments.
+Controller changes are handed off through lock-free parameter values; the DSP
+core is mutated only during its processing lifecycle. Host-level concurrency,
+continuous automation curves, all hardware and actual host scanning still need
+testing.
+
+Build with the existing approved SDK and CMake/MSVC using native/build-vst3.bat.
+The second bundle is created under native/build/vst3/package/Release/
+se-effects-vst3.vst3, and the original Tremolo bundle remains beside it.
+The synthetic native-additional-parity tests compare all fourteen ports to the
+existing JavaScript reference using stereo defaults and mono changed parameters.
+The se-vst3-additional-smoke executable loads the isolated DLL, enumerates all
+fourteen class IDs, compares wrapper output to the shared core, checks state,
+zero-frame/offset automation, mono routing, malformed values and buffers.
+
+Both are local test builds. The Sound Forge Audio Studio 17 and DaVinci
+Fairlight host acceptance, physical listening, Pi LV2 and PiPedal integration
+are separate remaining work. No plugin is installed or host-verified by these
+binary tests.
