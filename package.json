@@ -5,7 +5,7 @@
   "description": "Wrapper-independent traditional-DSP audio effect cores with a standalone offline WAV harness. VST3/LV2/Fairlight wrappers are planned; no plug-in is built yet (no C++ toolchain on this PC).",
   "type": "commonjs",
   "scripts": {
-    "test": "node --test tests/",
+    "test": "node --test",
     "standalone": "node src/standalone.js"
   },
   "engines": {

@@ -58,7 +58,7 @@ and prints a JSON summary (peaks, frames, applied parameters).
 ## Tests
 
 ```
-node --test tests/        # 117 tests, all passing (Node >= 20)
+npm test        # Node >= 20
 ```
 
 Coverage: per-effect contract shape, parameter clamping, determinism after
@@ -151,7 +151,7 @@ Build (MSVC Build Tools + CMake 4.5.0, both present on this PC):
 - `native\build-vst3.bat` — standalone + VST3 + smoke exe (passes
   -DSE_VST3_SDK internally; set SE_VST3_SDK or supply the SDK directory as an argument).
 
-Verification (all re-runnable via `node --test tests/`):
+Verification (all re-runnable via `npm test`):
 - `tests/native-parity.test.js` (7 tests): the native CLI reproduces the JS
   reference CLI sample-for-sample — measured max abs diff 0 (bit-identical,
   88,200/88,200 samples at rate=7.5 depth=0.8); depth=0 is bit-exact unity
