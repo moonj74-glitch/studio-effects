@@ -2,7 +2,8 @@
 // Shared dependency-free DSP helpers for studio-effects cores.
 // Portable pure JS: no Node APIs, no imports outside this file.
 
-function clamp(x, lo, hi) { return x < lo ? lo : x > hi ? hi : x; }
+// Something that is not a number becomes lo: passed on, it would ruin every sample after it.
+function clamp(x, lo, hi) { return x > hi ? hi : x >= lo ? x : lo; }
 function dbToLin(db) { return Math.pow(10, db / 20); }
 function linToDb(x) { return 20 * Math.log10(Math.max(x, 1e-12)); }
 

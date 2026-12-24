@@ -37,7 +37,8 @@ function main(argv) {
   for (const arg of paramArgs) {
     const eq = arg.indexOf('=');
     if (eq <= 0) { console.error('bad parameter argument: ' + arg); return 2; }
-    const name = arg.slice(0, eq), value = Number(arg.slice(eq + 1));
+    const name = arg.slice(0, eq), text = arg.slice(eq + 1).trim(), value = Number(text);
+    if (!text || !Number.isFinite(value)) { console.error('not a number: ' + arg); return 2; }
     fx.setParameter(name, value);
     applied[name] = fx.getParameter(name);
   }

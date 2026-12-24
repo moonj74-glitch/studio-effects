@@ -66,3 +66,29 @@ test('standalone tail flush extends reverb output beyond input length', () => {
   const back = readWav(output);
   assert.ok(back.left.length > frames, 'tail samples appended');
 });
+
+test('a setting that is not a number is refused and no file is written', () => {
+  const { dir, input } = setup();
+  for (const bad of ['depth=50%', 'depth=', 'depth=abc', 'depth=1,5', 'depth=NaN', 'depth=Infinity']) {
+    const output = path.join(dir, 'bad.wav');
+    assert.equal(main([input, output, 'tremolo', bad]), 2, bad);
+    assert.ok(!fs.existsSync(output), bad);
+  }
+});
+
+test('no effect lets a setting that is not a number into the sound', () => {
+  const core = path.join(__dirname, '../src/core');
+  let tried = 0;
+  for (const file of fs.readdirSync(core).filter((f) => f.endsWith('.js'))) {
+    const def = require(path.join(core, file));
+    if (!def.create) continue;
+    for (const p of def.create(44100).parameters) {
+      const fx = def.create(44100); tried++;
+      fx.setParameter(p.name, NaN);
+      const l = Float32Array.from(sine(44100, 440, 0.5, 0.2)), r = Float32Array.from(l);
+      fx.process(l, r);
+      assert.ok(l.every(Number.isFinite) && r.every(Number.isFinite), file + ' ' + p.name);
+    }
+  }
+  assert.ok(tried >= 15);
+});
