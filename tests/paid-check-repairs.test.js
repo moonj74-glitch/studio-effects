@@ -53,8 +53,9 @@ test('a longer hold does not open a closed gate', () => {
 });
 
 test('a hold that is still running may be made longer', () => {
-  const fx = make('gate', { holdMs: 30 });
+  const fx = make('gate', { holdMs: 200 });
   fx.process(new Float32Array(4410).fill(0.5), null);
+  fx.process(new Float32Array(4410).fill(0.001), null); // the hold is counting now
   fx.setParameter('holdMs', 500);
   const quiet = new Float32Array(8820).fill(0.001);
   fx.process(quiet, null);
