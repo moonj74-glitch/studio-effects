@@ -64,16 +64,17 @@ function create(sampleRate, options = {}) {
       const n = left.length;
       const hasRight = right != null;
       const g = driveGain;
+      const rest = Math.tanh(g * BIAS); // what silence gives; left in, it pops at the start
       const out = outGain;
       for (let i = 0; i < n; i++) {
         let x = left[i];
-        let y = Math.tanh(g * (x + BIAS));
+        let y = Math.tanh(g * (x + BIAS)) - rest;
         y = dcL.process(y);
         y = toneL.process(y);
         left[i] = y * out;
         if (hasRight) {
           let xr = right[i];
-          let yr = Math.tanh(g * (xr + BIAS));
+          let yr = Math.tanh(g * (xr + BIAS)) - rest;
           yr = dcR.process(yr);
           yr = toneR.process(yr);
           right[i] = yr * out;

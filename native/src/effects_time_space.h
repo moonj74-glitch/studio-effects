@@ -189,7 +189,7 @@ class Reverb : public Core {
   static constexpr int kNumAllpass = 4;
   static constexpr int kSpread = 23;
   static constexpr double kInputGain = 0.06;
-  static constexpr double kWetTrim = 1.0;
+  static constexpr double kWetTrim = 16.0 / 9.0;
   static constexpr double kTailCapSec = 8.0;
   static constexpr double kTailTargetDb = -60.0;
 
@@ -233,7 +233,7 @@ class Reverb : public Core {
     }
     double process(double x) {
       const double b = buf_[idx_];
-      const double y = b - x;
+      const double y = b - 0.5 * x;
       buf_[idx_] = static_cast<float>(x + 0.5 * y);
       idx_ = (idx_ + 1 == buf_.size()) ? 0 : idx_ + 1;
       return y;

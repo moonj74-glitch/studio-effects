@@ -31,9 +31,10 @@ function create(sampleRate, options = {}) {
   function updateCoeffs() {
     attackCoef = Math.exp(-1 / (sampleRate * Math.max(params.attackMs, 0.01) / 1000));
     releaseCoef = Math.exp(-1 / (sampleRate * Math.max(params.releaseMs, 0.01) / 1000));
+    const expired = holdCount > holdSamples; // a longer hold must not wake one that has run out
     holdSamples = Math.round((params.holdMs / 1000) * sampleRate);
     closedGain = dbToLin(-params.rangeDb);
-    if (holdCount > holdSamples + 1) holdCount = holdSamples + 1;
+    if (expired || holdCount > holdSamples + 1) holdCount = holdSamples + 1;
   }
   updateCoeffs();
   gain = closedGain;

@@ -18,7 +18,7 @@ const AP_BASE_R = AP_BASE_L.map((v) => v + STEREO_SPREAD);
 const NUM_COMBS = 8;
 const NUM_ALLPASS = 4;
 const INPUT_GAIN = 0.06;   // drive into the comb bank
-const WET_TRIM = 1.0;      // post-allpass trim before the safety clipper
+const WET_TRIM = 16 / 9;   // keeps the loudness it had before the diffusers were true allpasses
 const TAIL_CAP_SEC = 8;    // sane maximum tail flush
 const TAIL_TARGET_DB = -60;
 
@@ -52,7 +52,7 @@ class Allpass {
   }
   process(x) {
     const b = this.buf[this.idx];
-    const y = b - x;
+    const y = b - 0.5 * x;
     this.buf[this.idx] = x + 0.5 * y;
     this.idx = this.idx + 1 === this.buf.length ? 0 : this.idx + 1;
     return y;

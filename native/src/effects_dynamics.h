@@ -148,9 +148,10 @@ class Gate : public Core {
   void updateCoefficients() {
     attackCoef_ = std::exp(-1.0 / (sr_ * std::max(p(kAttackMs), 0.01) / 1000.0));
     releaseCoef_ = std::exp(-1.0 / (sr_ * std::max(p(kReleaseMs), 0.01) / 1000.0));
+    const bool expired = holdCount_ > holdSamples_;  // a longer hold must not wake one that has run out
     holdSamples_ = std::round((p(kHoldMs) / 1000.0) * sr_);
     closedGain_ = dbToLin(-p(kRangeDb));
-    if (holdCount_ > holdSamples_ + 1.0) {
+    if (expired || holdCount_ > holdSamples_ + 1.0) {
       holdCount_ = holdSamples_ + 1.0;
     }
   }

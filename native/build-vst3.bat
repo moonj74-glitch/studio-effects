@@ -8,6 +8,7 @@ if not defined SDK (
   echo Supply the approved Steinberg SDK path as the first argument or SE_VST3_SDK.
   exit /b 2
 )
+if "%SDK:~-1%"=="\" set "SDK=%SDK:~0,-1%"
 if not exist "%SDK%\pluginterfaces\vst\ivstaudioprocessor.h" (
   echo VST3 SDK path is invalid.
   exit /b 2

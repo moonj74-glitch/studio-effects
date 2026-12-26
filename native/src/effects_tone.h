@@ -281,10 +281,11 @@ class Drive : public Core {
     if (dirty_) updateCoefficients();
     const double gain = driveGain_;
     const double out = outGain_;
+    const double rest = std::tanh(gain * kBias);  // what silence gives; left in, it pops at the start
     for (std::size_t i = 0; i < n; ++i) {
-      left[i] = static_cast<float>(channels_[0].process(left[i], gain, out));
+      left[i] = static_cast<float>(channels_[0].process(left[i], gain, rest, out));
       if (right) {
-        right[i] = static_cast<float>(channels_[1].process(right[i], gain, out));
+        right[i] = static_cast<float>(channels_[1].process(right[i], gain, rest, out));
       }
     }
   }
@@ -303,8 +304,8 @@ class Drive : public Core {
   struct Channel {
     explicit Channel(double sr) : dc(sr, 20) {}
 
-    double process(double x, double gain, double out) {
-      double y = std::tanh(gain * (x + kBias));
+    double process(double x, double gain, double rest, double out) {
+      double y = std::tanh(gain * (x + kBias)) - rest;
       y = dc.process(y);
       y = tone.process(y);
       return y * out;
