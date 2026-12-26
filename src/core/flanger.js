@@ -114,9 +114,9 @@ module.exports = {
         lfoL.reset(0);
         lfoR.reset(0.25);
       },
-      get tailSamples() { // until the feedback has rung down by 60 dB
+      get tailSamples() { // until the loudest build-up the feedback allows, 1 / (1 - g), has rung down to -60 dB
         const g = Math.abs(state.feedback);
-        const repeats = g > 0 ? Math.log(0.001) / Math.log(g) : 0;
+        const repeats = g > 0 ? Math.log(0.001 * (1 - g)) / Math.log(g) : 0;
         const filter = g > 0 ? Math.log(1000) / (2 * Math.PI * FEEDBACK_HP_HZ) : 0; // what the feedback filter still holds
         return Math.ceil(((repeats + 1) * ((BASE_DELAY_MS + DEV_DELAY_MS) / 1000) + filter) * sr);
       },

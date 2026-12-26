@@ -280,6 +280,7 @@ class Drive : public Core {
 
   void process(float* left, float* right, std::size_t n) override {
     if (dirty_) updateCoefficients();
+    if (n == 0) return;
     if (gain_ == 0) gain_ = driveGain_;
     double gain = gain_;
     const double out = outGain_;

@@ -76,6 +76,29 @@ test('flanger tail lasts until the feedback has died away', () => {
   }
 });
 
+test('flanger tail covers a sound that built up in the feedback', () => {
+  const fx = make('flanger', { depth: 1, rate: 0.01, feedback: 0.95, mix: 1 });
+  const sine = () => Float32Array.from({ length: SR / 5 }, (_, i) => Math.sin((2 * Math.PI * 1000 * i) / SR));
+  fx.process(sine(), sine());
+  fx.process(new Float32Array(fx.tailSamples), new Float32Array(fx.tailSamples));
+  const left = new Float32Array(2048);
+  const right = new Float32Array(2048);
+  fx.process(left, right);
+  assert.ok(Math.max(peak(left), peak(right)) < 0.001, `${peak(left)} ${peak(right)}`);
+});
+
+test('an empty block does not use up the first drive setting', () => {
+  const run = (empty) => {
+    const fx = make('drive', { driveDb: 0 });
+    if (empty) fx.process(new Float32Array(0), null);
+    fx.setParameter('driveDb', 40);
+    const x = new Float32Array(64).fill(0.1);
+    fx.process(x, null);
+    return Array.from(x);
+  };
+  assert.deepEqual(run(true), run(false));
+});
+
 test('flanger tail covers what its feedback filter still holds', () => {
   const fx = make('flanger', { depth: 0, feedback: -0.1, mix: 1 });
   fx.process(new Float32Array(SR).fill(1), null);

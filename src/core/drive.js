@@ -66,6 +66,7 @@ function create(sampleRate, options = {}) {
       if (dirty) updateCoefficients();
       const n = left.length;
       const hasRight = right != null;
+      if (n === 0) return;
       if (g === 0) g = driveGain;
       let rest = Math.tanh(g * BIAS); // what silence gives; left in, it pops at the start
       const out = outGain;
