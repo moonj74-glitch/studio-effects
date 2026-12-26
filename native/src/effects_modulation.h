@@ -183,8 +183,9 @@ class Flanger : public Core {
   std::size_t tailSamples() const override {  // until the feedback has rung down by 60 dB
     const double g = std::fabs(p(2));
     const double repeats = g > 0 ? std::log(0.001) / std::log(g) : 0;
+    const double filter = g > 0 ? std::log(1000.0) / (2 * kPi * kFeedbackHpHz) : 0;  // what the feedback filter still holds
     return static_cast<std::size_t>(
-        std::ceil((repeats + 1) * ((kBaseDelayMs + kDevDelayMs) / 1000.0) * sr_));
+        std::ceil(((repeats + 1) * ((kBaseDelayMs + kDevDelayMs) / 1000.0) + filter) * sr_));
   }
 
  protected:

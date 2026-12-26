@@ -117,7 +117,8 @@ module.exports = {
       get tailSamples() { // until the feedback has rung down by 60 dB
         const g = Math.abs(state.feedback);
         const repeats = g > 0 ? Math.log(0.001) / Math.log(g) : 0;
-        return Math.ceil((repeats + 1) * ((BASE_DELAY_MS + DEV_DELAY_MS) / 1000) * sr);
+        const filter = g > 0 ? Math.log(1000) / (2 * Math.PI * FEEDBACK_HP_HZ) : 0; // what the feedback filter still holds
+        return Math.ceil(((repeats + 1) * ((BASE_DELAY_MS + DEV_DELAY_MS) / 1000) + filter) * sr);
       },
     };
     return fx;

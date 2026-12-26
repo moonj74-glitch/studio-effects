@@ -17,6 +17,7 @@ const PARAM_DEFS = [
 // nearly clean, large enough that high drive gives strong even harmonics.
 const BIAS = 0.05;
 const DC_BLOCK_HZ = 20;
+const GLIDE_MS = 50; // a change of drive moves the resting level too, and a jump there is a click
 
 function create(sampleRate, options = {}) {
   const params = {};
@@ -26,7 +27,9 @@ function create(sampleRate, options = {}) {
   const dcL = new OnePoleHighpass(sampleRate, DC_BLOCK_HZ);
   const dcR = new OnePoleHighpass(sampleRate, DC_BLOCK_HZ);
   let dirty = true;
+  const glide = 1 - Math.exp(-1000 / (GLIDE_MS * sampleRate));
   let driveGain = 1;
+  let g = 0; // the gain in use; 0 means start at driveGain
   let outGain = 1;
 
   function updateCoefficients() {
@@ -63,10 +66,15 @@ function create(sampleRate, options = {}) {
       if (dirty) updateCoefficients();
       const n = left.length;
       const hasRight = right != null;
-      const g = driveGain;
-      const rest = Math.tanh(g * BIAS); // what silence gives; left in, it pops at the start
+      if (g === 0) g = driveGain;
+      let rest = Math.tanh(g * BIAS); // what silence gives; left in, it pops at the start
       const out = outGain;
       for (let i = 0; i < n; i++) {
+        if (g !== driveGain) {
+          g += (driveGain - g) * glide;
+          if (Math.abs(driveGain - g) < 1e-5) g = driveGain;
+          rest = Math.tanh(g * BIAS);
+        }
         let x = left[i];
         let y = Math.tanh(g * (x + BIAS)) - rest;
         y = dcL.process(y);
@@ -85,6 +93,7 @@ function create(sampleRate, options = {}) {
     reset() {
       toneL.reset(); toneR.reset();
       dcL.reset(); dcR.reset();
+      g = 0;
     },
 
     tailSamples: 0,

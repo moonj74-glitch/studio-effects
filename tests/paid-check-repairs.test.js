@@ -75,3 +75,31 @@ test('flanger tail lasts until the feedback has died away', () => {
     assert.ok(peak(after) < 0.001, `feedback ${feedback}: ${peak(after)}`);
   }
 });
+
+test('flanger tail covers what its feedback filter still holds', () => {
+  const fx = make('flanger', { depth: 0, feedback: -0.1, mix: 1 });
+  fx.process(new Float32Array(SR).fill(1), null);
+  fx.process(new Float32Array(fx.tailSamples), null);
+  const after = new Float32Array(2048);
+  fx.process(after, null);
+  assert.ok(peak(after) < 0.001, String(peak(after)));
+});
+
+test('changing the drive of a loud sound does not click', () => {
+  const fx = make('drive', { driveDb: 20 });
+  const square = () => Float32Array.from({ length: SR / 4 }, (_, i) => (i % 100 < 50 ? 1 : -1));
+  fx.process(square(), null);
+  const usual = square();
+  fx.process(usual, null);
+  fx.setParameter('driveDb', 40);
+  const after = square();
+  fx.process(after, null);
+  assert.ok(Math.abs(after[10] - usual[10]) < 0.05, `${usual[10]} became ${after[10]}`);
+});
+
+test('reverb does not make a constant offset larger', () => {
+  const fx = make('reverb', { roomSize: 1, wet: 1, dry: 0 });
+  const left = new Float32Array(SR * 8).fill(0.005);
+  fx.process(left, null);
+  assert.ok(Math.abs(left[left.length - 1]) < 0.001, String(left[left.length - 1]));
+});

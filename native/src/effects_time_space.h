@@ -118,6 +118,7 @@ class Reverb : public Core {
                  {"predelayMs", 0, 100, 0, "ms"},
              }),
         predelay_(std::ceil(0.1 * sampleRate) + 2),
+        dc_(sampleRate, kDcBlockHz),
         softL_(1),
         softR_(1) {
     static const int kCombBase[kNumCombs] = {1129, 1201, 1283, 1367,
@@ -147,7 +148,7 @@ class Reverb : public Core {
       const double inR = mono ? inL : static_cast<double>(right[i]);
       double x = 0.5 * (inL + inR);
       predelay_.write(x);
-      x = predelay_.read(pd) * kInputGain;
+      x = dc_.process(predelay_.read(pd)) * kInputGain;
       double accL = 0;
       double accR = 0;
       for (int c = 0; c < kNumCombs; ++c) {
@@ -175,6 +176,7 @@ class Reverb : public Core {
       apsR_[i].reset();
     }
     predelay_.reset();
+    dc_.reset();
   }
 
   std::size_t tailSamples() const override { return tail_; }
@@ -189,6 +191,7 @@ class Reverb : public Core {
   static constexpr int kNumAllpass = 4;
   static constexpr int kSpread = 23;
   static constexpr double kInputGain = 0.06;
+  static constexpr double kDcBlockHz = 20;  // the combs would make a small constant offset about 40 times larger
   static constexpr double kWetTrim = 16.0 / 9.0;
   static constexpr double kTailCapSec = 8.0;
   static constexpr double kTailTargetDb = -60.0;
@@ -261,7 +264,8 @@ class Reverb : public Core {
     const double reps =
         std::log(std::pow(10.0, kTailTargetDb / 20.0)) / std::log(g);
     double tail = std::ceil(reps * static_cast<double>(maxCombLen) +
-                            pdSamples_ + static_cast<double>(maxCombLen));
+                            pdSamples_ + static_cast<double>(maxCombLen) +
+                            sr_ * std::log(1000.0) / (2 * kPi * kDcBlockHz));
     const double cap = std::round(kTailCapSec * sr_);
     if (tail > cap) tail = cap;
     const double floorV = std::round(0.05 * sr_);
@@ -274,6 +278,7 @@ class Reverb : public Core {
   std::array<Allpass, kNumAllpass> apsL_;
   std::array<Allpass, kNumAllpass> apsR_;
   DelayLine predelay_;
+  OnePoleHighpass dc_;
   SoftClip softL_;
   SoftClip softR_;
   double combFeedback_ = 0.84;

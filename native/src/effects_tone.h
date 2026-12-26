@@ -275,23 +275,32 @@ class Drive : public Core {
       : Core(sampleRate, {{"driveDb", 0, 40, 12, "dB"},
                           {"toneHz", 500, 20000, 8000, "Hz"},
                           {"levelDb", -24, 12, 0, "dB"}}),
-        channels_{Channel(sampleRate), Channel(sampleRate)} {}
+        channels_{Channel(sampleRate), Channel(sampleRate)},
+        glide_(1 - std::exp(-1000.0 / (kGlideMs * sampleRate))) {}
 
   void process(float* left, float* right, std::size_t n) override {
     if (dirty_) updateCoefficients();
-    const double gain = driveGain_;
+    if (gain_ == 0) gain_ = driveGain_;
+    double gain = gain_;
     const double out = outGain_;
-    const double rest = std::tanh(gain * kBias);  // what silence gives; left in, it pops at the start
+    double rest = std::tanh(gain * kBias);  // what silence gives; left in, it pops at the start
     for (std::size_t i = 0; i < n; ++i) {
+      if (gain != driveGain_) {
+        gain += (driveGain_ - gain) * glide_;
+        if (std::fabs(driveGain_ - gain) < 1e-5) gain = driveGain_;
+        rest = std::tanh(gain * kBias);
+      }
       left[i] = static_cast<float>(channels_[0].process(left[i], gain, rest, out));
       if (right) {
         right[i] = static_cast<float>(channels_[1].process(right[i], gain, rest, out));
       }
     }
+    gain_ = gain;
   }
 
   void reset() override {
     for (auto& channel : channels_) channel.reset();
+    gain_ = 0;
   }
 
  protected:
@@ -300,6 +309,7 @@ class Drive : public Core {
  private:
   static constexpr double kQ = 0.7071067811865475244;
   static constexpr double kBias = 0.05;
+  static constexpr double kGlideMs = 50;  // a change of drive moves the resting level too, and a jump there is a click
 
   struct Channel {
     explicit Channel(double sr) : dc(sr, 20) {}
@@ -332,6 +342,8 @@ class Drive : public Core {
   bool dirty_ = true;
   double driveGain_ = 1;
   double outGain_ = 1;
+  double glide_;
+  double gain_ = 0;  // the gain in use; 0 means start at driveGain_
 };
 
 }  // namespace se::fx

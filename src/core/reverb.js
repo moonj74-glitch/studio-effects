@@ -6,7 +6,7 @@
 // Pure JS math + typed arrays only. All buffers are preallocated at
 // create(); parameter changes only update coefficients.
 
-const { clamp, DelayLine, SoftClip } = require('./dsp-util');
+const { clamp, DelayLine, SoftClip, OnePoleHighpass } = require('./dsp-util');
 
 // Delay lengths in samples at 44100 Hz (original tunings, mutually prime-ish).
 const COMB_BASE_L = [1129, 1201, 1283, 1367, 1439, 1511, 1583, 1649];
@@ -19,6 +19,7 @@ const NUM_COMBS = 8;
 const NUM_ALLPASS = 4;
 const INPUT_GAIN = 0.06;   // drive into the comb bank
 const WET_TRIM = 16 / 9;   // keeps the loudness it had before the diffusers were true allpasses
+const DC_BLOCK_HZ = 20;    // the combs would make a small constant offset about 40 times larger
 const TAIL_CAP_SEC = 8;    // sane maximum tail flush
 const TAIL_TARGET_DB = -60;
 
@@ -80,6 +81,8 @@ module.exports = {
     // Predelay line sized for the maximum predelay; never reallocated.
     const predelay = new DelayLine(Math.ceil(0.1 * sr) + 2);
 
+    const dc = new OnePoleHighpass(sr, DC_BLOCK_HZ);
+
     // Safety clippers on the wet path only, so dry stays bit-exact.
     const softL = new SoftClip(1);
     const softR = new SoftClip(1);
@@ -110,7 +113,7 @@ module.exports = {
       }
       const g = combFeedback;
       const reps = Math.log(Math.pow(10, TAIL_TARGET_DB / 20)) / Math.log(g);
-      let tail = Math.ceil(reps * maxCombLen + pdSamples + maxCombLen);
+      let tail = Math.ceil(reps * maxCombLen + pdSamples + maxCombLen + sr * Math.log(1000) / (2 * Math.PI * DC_BLOCK_HZ));
       const cap = Math.round(TAIL_CAP_SEC * sr);
       if (tail > cap) tail = cap;
       const floor = Math.round(0.05 * sr);
@@ -178,7 +181,7 @@ module.exports = {
           // Mono sum drives both channel networks.
           let x = 0.5 * (inL + inR);
           predelay.write(x);
-          x = predelay.read(pd) * INPUT_GAIN;
+          x = dc.process(predelay.read(pd)) * INPUT_GAIN;
           let accL = 0;
           let accR = 0;
           for (let c = 0; c < NUM_COMBS; c++) {
@@ -199,6 +202,7 @@ module.exports = {
         for (let i = 0; i < NUM_COMBS; i++) { combsL[i].reset(); combsR[i].reset(); }
         for (let i = 0; i < NUM_ALLPASS; i++) { apsL[i].reset(); apsR[i].reset(); }
         predelay.reset();
+        dc.reset();
       },
     };
     Object.defineProperty(fx, 'tailSamples', {
