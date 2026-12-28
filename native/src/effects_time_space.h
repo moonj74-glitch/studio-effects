@@ -181,7 +181,7 @@ class Reverb : public Core {
     dc_.reset();
   }
 
-  std::size_t tailSamples() const override { return tail_; }
+  std::size_t tailSamples() const override { return p(2) == 0 ? 0 : tail_; }
 
  protected:
   void changed(std::size_t index) override {

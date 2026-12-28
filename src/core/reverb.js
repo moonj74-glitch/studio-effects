@@ -206,7 +206,7 @@ module.exports = {
       },
     };
     Object.defineProperty(fx, 'tailSamples', {
-      get: () => tailSamples,
+      get: () => state.wet === 0 ? 0 : tailSamples,
       enumerable: true,
     });
     return fx;
