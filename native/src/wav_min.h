@@ -200,11 +200,49 @@ inline void writeWav(const std::string& path, uint32_t sampleRate,
     detail::wrfloat(buf, 44 + i * channels * 4, left[i]);
     if (channels == 2) detail::wrfloat(buf, 44 + (i * 2 + 1) * 4, right[i]);
   }
-  FILE* f = std::fopen(path.c_str(), "wb");
-  if (!f) throw std::runtime_error("cannot create output: " + path);
-  const size_t written = std::fwrite(buf.data(), 1, buf.size(), f);
-  std::fclose(f);
-  if (written != buf.size()) throw std::runtime_error("cannot write output: " + path);
+  namespace fs = std::filesystem;
+  fs::path stage;
+  FILE* f = nullptr;
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  for (int i = 0; i < 64; ++i) {
+    checkpoint();
+    stage = fs::path(path).parent_path() / (".se-" + std::to_string(stamp) + "-" + std::to_string(i) + ".part");
+    f = std::fopen(stage.string().c_str(), "w+bx");
+    if (f || errno != EEXIST) break;
+  }
+  if (!f) throw std::runtime_error("cannot create staging file");
+  try {
+    std::array<unsigned char,65536> block;
+    for (size_t i = 0; i < buf.size(); i += block.size()) {
+      checkpoint();
+      const size_t n = std::min(block.size(), buf.size()-i);
+      if (std::fwrite(buf.data()+i, 1, n, f) != n) throw std::runtime_error("short WAV write");
+    }
+    if (std::fflush(f)) throw std::runtime_error("WAV flush failed");
+#ifdef _WIN32
+    if (_commit(_fileno(f))) throw std::runtime_error("WAV sync failed");
+#else
+    if (::fsync(fileno(f))) throw std::runtime_error("WAV sync failed");
+#endif
+    if (std::fseek(f,0,SEEK_SET)) throw std::runtime_error("cannot verify WAV");
+    for (size_t i = 0; i < buf.size(); i += block.size()) {
+      checkpoint();
+      const size_t n = std::min(block.size(), buf.size()-i);
+      if (std::fread(block.data(),1,n,f) != n || std::memcmp(block.data(),buf.data()+i,n))
+        throw std::runtime_error("WAV verification failed");
+    }
+    if (std::fgetc(f) != EOF || std::ferror(f)) throw std::runtime_error("incorrect staged length");
+    const int status = std::fclose(f);
+    f = nullptr;
+    if (status) throw std::runtime_error("WAV close failed");
+    checkpoint(); // Commit point. Hard linking cannot replace a concurrent destination.
+    fs::create_hard_link(stage, path);
+  } catch (...) {
+    if (f) std::fclose(f);
+    fs::remove(stage);
+    throw;
+  }
+  fs::remove(stage);
 }
 
 }  // namespace se

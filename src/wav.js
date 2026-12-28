@@ -109,7 +109,32 @@ function writeWav(filePath, sampleRate, left, right, checkpoint = () => {}) {
     buf.writeFloatLE(left[i], 44 + i * channels * 4);
     if (right) buf.writeFloatLE(right[i], 44 + (i * 2 + 1) * 4);
   }
-  fs.writeFileSync(filePath, buf, { flag: 'wx' });
+  checkpoint();
+  const staged = path.join(path.dirname(filePath), '.se-' + randomUUID() + '.part');
+  // Ownership starts only after exclusive open. Never clean up the destination.
+  const fd = fs.openSync(staged, 'wx+', 0o600);
+  try {
+    try {
+      for (let i = 0; i < buf.length;) {
+        checkpoint();
+        const n = fs.writeSync(fd, buf, i, Math.min(65536, buf.length - i), i);
+        if (!n) throw new Error('short WAV write');
+        i += n;
+      }
+      fs.fsyncSync(fd);
+      if (fs.fstatSync(fd).size !== buf.length) throw new Error('incorrect staged length');
+      const block = Buffer.alloc(65536);
+      for (let i = 0; i < buf.length; i += block.length) {
+        checkpoint();
+        const n = Math.min(block.length, buf.length - i);
+        if (fs.readSync(fd, block, 0, n, i) !== n ||
+            !block.subarray(0, n).equals(buf.subarray(i, i + n))) throw new Error('WAV verification failed');
+      }
+    } finally { fs.closeSync(fd); }
+    checkpoint(true);
+    // A hard link publishes the complete file without replacing a racing writer.
+    fs.linkSync(staged, filePath);
+  } finally { fs.unlinkSync(staged); }
 }
 
-module.exports = { readWav, writeWav };
+module.exports = { readWav, writeWav, checkSize };
