@@ -6,9 +6,7 @@
 // 0 = success (JSON summary on stdout). The output is always a NEW 32-bit
 // float WAV; inputs and existing outputs are never overwritten.
 //
-// Deliberate hardening vs the JS CLI (documented in README): non-finite
-// parameter values (NaN/Infinity) are refused with exit 2 instead of being
-// clamped into the engine, where JS clamp() would pass NaN through silently.
+// Both offline CLIs refuse non-finite parameters.
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -17,37 +15,12 @@
 #include <vector>
 
 #include "dsp_engine.h"
-#include "wav_min.h"
+#include "offline_report.h"
 
 namespace {
 
 constexpr std::size_t kBlock = 4096; // same block size as src/standalone.js
 
-double peak(const std::vector<float>& a) {
-  double p = 0.0;
-  for (float v : a) {
-    const double av = v < 0 ? -(double)v : (double)v;
-    if (av > p) p = av;
-  }
-  return p;
-}
-
-// JSON-string escaping for the summary (JS uses JSON.stringify, which escapes
-// backslashes and quotes; a raw Windows path would otherwise break the JSON).
-std::string jsonEscape(const std::string& s) {
-  std::string out;
-  for (char c : s) {
-    switch (c) {
-      case '\\': out += "\\\\"; break;
-      case '"': out += "\\\""; break;
-      case '\n': out += "\\n"; break;
-      case '\r': out += "\\r"; break;
-      case '\t': out += "\\t"; break;
-      default: out += c;
-    }
-  }
-  return out;
-}
 
 int mainImpl(int argc, char** argv) {
   if (argc < 4) {
@@ -80,7 +53,7 @@ int mainImpl(int argc, char** argv) {
   }
 
   se::TremoloEngine fx(static_cast<double>(wav.sampleRate));
-  std::string appliedJson;
+  se::Settings applied;
   for (int i = 4; i < argc; ++i) {
     const std::string arg = argv[i];
     const size_t eq = arg.find('=');
@@ -90,9 +63,8 @@ int mainImpl(int argc, char** argv) {
     }
     const std::string name = arg.substr(0, eq);
     const std::string valueStr = arg.substr(eq + 1);
-    char* end = nullptr;
-    const double value = std::strtod(valueStr.c_str(), &end);
-    if (end == valueStr.c_str() || *end != '\0' || !std::isfinite(value)) {
+    double value;
+    if (!se::parseSetting(valueStr, value)) {
       std::fprintf(stderr, "bad parameter argument: %s\n", arg.c_str());
       return 2;
     }
@@ -103,45 +75,37 @@ int mainImpl(int argc, char** argv) {
       std::fprintf(stderr, "standalone: %s\n", err.c_str());
       return 1;
     }
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), "%.17g", fx.getParameter(name));
-    if (!appliedJson.empty()) appliedJson += ",";
-    appliedJson += "\"" + name + "\":" + buf;
+    applied[name] = fx.getParameter(name);
   }
-
-  const double inPeak = wav.stereo() ? (peak(wav.left) > peak(wav.right) ? peak(wav.left) : peak(wav.right))
-                                     : peak(wav.left);
+  const double inPeak = se::samplePeak(wav);
   const std::size_t frames = wav.left.size();
   float* rptr = wav.stereo() ? wav.right.data() : nullptr;
   for (std::size_t pos = 0; pos < frames; pos += kBlock) {
+    se::checkpoint();
     const std::size_t n = (frames - pos < kBlock) ? (frames - pos) : kBlock;
     fx.process(wav.left.data() + pos, rptr ? rptr + pos : nullptr, n);
   }
   // tremolo tailSamples = 0: no silence flush needed (mirrors the JS CLI).
 
   try {
-    se::writeWav(output, wav.sampleRate, wav.left, wav.right);
+    se::writeWav(output, wav.sampleRate, wav.left, wav.right, wav.stereo());
   } catch (const std::exception& e) {
     std::fprintf(stderr, "standalone: %s\n", e.what());
     return 1;
   }
-  const double outPeak = wav.stereo() ? (peak(wav.left) > peak(wav.right) ? peak(wav.left) : peak(wav.right))
-                                      : peak(wav.left);
-  std::printf("{\n  \"effect\": \"%s\",\n  \"displayName\": \"Tremolo\",\n  \"params\": {%s},\n"
-              "  \"sampleRate\": %u,\n  \"inputFrames\": %zu,\n  \"outputFrames\": %zu,\n"
-              "  \"inputPeak\": %.17g,\n  \"outputPeak\": %.17g,\n  \"output\": \"%s\"\n}\n",
-              jsonEscape(effectId).c_str(), appliedJson.c_str(), wav.sampleRate, frames, wav.left.size(),
-              inPeak, outPeak, jsonEscape(output).c_str());
+  se::report(effectId, "Tremolo", output, wav, frames, inPeak, applied, {});
   return 0;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
+  se::watchStop();
   try {
-    return mainImpl(argc, argv);
+    const int result = mainImpl(argc, argv);
+    return result && se::stopped ? 130 : result;
   } catch (const std::exception& e) {
     std::fprintf(stderr, "standalone: %s\n", e.what());
-    return 1;
+    return se::stopped ? 130 : 1;
   }
 }

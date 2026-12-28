@@ -55,7 +55,20 @@ node src/standalone.js in.wav out.wav sonic-maximizer amount=0.8
 
 Processes in 4096-frame blocks, flushes `tailSamples` of silence so delay/reverb
 tails render, writes a **new** float32 WAV (never overwrites input or output),
-and prints a JSON summary (peaks, frames, applied parameters).
+and prints a JSON summary. Both native runners also emit JSON. `inputPeak` and
+`outputPeak` are maximum absolute linear sample values over both channels;
+output includes the tail. They are not true peak, RMS or loudness. `params`
+contains final range-clamped arguments (decimal numbers, optional exponent),
+`effectiveCutoffsHz` gives actual EQ
+and drive cutoffs including defaults. `tailLimitReached` flags the 10 s delay
+or 8 s reverb limit; the finite tail is an estimate, not guaranteed silence.
+
+Offline WAV support: 8–384 kHz, complete frames, finite samples, standard
+RIFF sizes and padding. The writer verifies a private sibling staging file
+and hard-links it to a new destination. A filesystem without hard links fails
+closed. SIGINT/SIGTERM before commit cancel cooperatively (exit 130); after
+commit the complete file wins. Uncatchable termination or power loss may
+leave an uncommitted stage. No existing destination is replaced.
 
 ## Tests
 
@@ -86,7 +99,7 @@ CLI end-to-end including all refusal paths and tail flushing.
   tremolo depth=1 windowed RMS −10.6/−21.5/−10.6 dB (5 Hz AM); drive HF
   (>2 kHz) energy +21.6 dB; bass enhancer LF +4.9 dB with HF unchanged within
   0.02 dB; EQ mid +12 dB @1 kHz measured **+12.0 dB** in the 1 kHz band; gate
-  closed attenuation exactly −40.0 dB (= `rangeDb`); compressor GR −8.3 dB on a
+  closed gain change −40.0 dB (40 dB attenuation); compressor GR 8.3 dB on a
   −6 dBFS tone at threshold −18 / ratio 4. Evidence in scratch
   `effects-e2e/` (2026-12-18) and `sectionE-final-verify-1797690986398/`
   (2026-12-19 re-verification: input/output WAVs, verify-log.json).
