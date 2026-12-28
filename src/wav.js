@@ -5,37 +5,52 @@
 
 const fs = require('fs');
 const path = require('path');
+const { randomUUID } = require('node:crypto');
 
-function readWav(filePath) {
+function readWav(filePath, checkpoint = () => {}) {
+  if (fs.statSync(filePath).size > 0xffffffff) throw new Error('WAV too large');
   const buf = fs.readFileSync(filePath);
-  if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') {
+  if (buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WAVE') {
     throw new Error('not a RIFF/WAVE file: ' + filePath);
   }
+  if (buf.readUInt32LE(4) !== buf.length - 8) throw new Error('RIFF size mismatch');
   let pos = 12, fmt = null, data = null;
   while (pos + 8 <= buf.length) {
-    const id = buf.toString('ascii', pos, pos + 4);
+    const id = buf.toString('latin1', pos, pos + 4);
     const size = buf.readUInt32LE(pos + 4);
     const body = pos + 8;
+    if (size + (size & 1) > buf.length - body) throw new Error('truncated WAV chunk');
     if (id === 'fmt ') {
+      if (size < 16 || fmt) throw new Error('invalid fmt chunk');
       fmt = {
+        align: buf.readUInt16LE(body + 12),
+        rate: buf.readUInt32LE(body + 8),
         format: buf.readUInt16LE(body),
         channels: buf.readUInt16LE(body + 2),
         sampleRate: buf.readUInt32LE(body + 4),
         bitsPerSample: buf.readUInt16LE(body + 14)
       };
     } else if (id === 'data') {
+      if (data) throw new Error('duplicate data chunk');
       data = buf.subarray(body, body + size);
     }
     pos = body + size + (size % 2);
   }
-  if (!fmt || !data) throw new Error('missing fmt or data chunk: ' + filePath);
+  if (pos !== buf.length || !fmt || !data) throw new Error('incomplete WAV: ' + filePath);
   const { format, channels, sampleRate, bitsPerSample } = fmt;
   if (channels < 1 || channels > 2) throw new Error('only mono/stereo supported');
   const bytesPerSample = bitsPerSample / 8;
-  const frames = Math.floor(data.length / (bytesPerSample * channels));
+  checkRate(sampleRate);
+  if (!(format === 3 && bitsPerSample === 32) &&
+      !(format === 1 && [16, 24, 32].includes(bitsPerSample))) throw new Error('unsupported WAV format');
+  if (fmt.align !== channels * bytesPerSample || fmt.rate !== sampleRate * fmt.align ||
+      data.length % fmt.align) throw new Error('invalid WAV frame layout');
+  const frames = data.length / fmt.align;
+  checkSize(frames, channels);
   const left = new Float32Array(frames);
   const right = channels === 2 ? new Float32Array(frames) : null;
   for (let i = 0; i < frames; i++) {
+    if ((i & 4095) === 0) checkpoint();
     for (let ch = 0; ch < channels; ch++) {
       const off = (i * channels + ch) * bytesPerSample;
       let v;
@@ -47,19 +62,31 @@ function readWav(filePath) {
         v = n / 8388608;
       } else if (format === 1 && bitsPerSample === 32) v = data.readInt32LE(off) / 2147483648;
       else throw new Error(`unsupported WAV format=${format} bits=${bitsPerSample}`);
+      if (!Number.isFinite(v)) throw new Error('nonfinite WAV sample at frame ' + i);
       if (ch === 0) left[i] = v; else right[i] = v;
     }
   }
   return { sampleRate, left, right };
 }
 
+function checkRate(sr) {
+  if (!Number.isInteger(sr) || sr < 8000 || sr > 384000) throw new Error('unsupported sample rate');
+}
+function checkSize(frames, channels) {
+  if (!Number.isSafeInteger(frames) || frames < 0 || (channels !== 1 && channels !== 2) ||
+      frames > Math.floor((0xffffffff - 44) / (channels * 4))) throw new Error('WAV too large');
+}
+
 // Writes 32-bit float WAV. Refuses to overwrite an existing file.
-function writeWav(filePath, sampleRate, left, right) {
+function writeWav(filePath, sampleRate, left, right, checkpoint = () => {}) {
   if (fs.existsSync(filePath)) {
     throw new Error('refusing to overwrite existing file: ' + filePath);
   }
   const channels = right ? 2 : 1;
   const frames = left.length;
+  checkRate(sampleRate);
+  checkSize(frames, channels);
+  if (right && right.length !== frames) throw new Error('unequal channel lengths');
   const dataSize = frames * channels * 4;
   const buf = Buffer.alloc(44 + dataSize);
   buf.write('RIFF', 0, 'ascii');
@@ -76,6 +103,9 @@ function writeWav(filePath, sampleRate, left, right) {
   buf.write('data', 36, 'ascii');
   buf.writeUInt32LE(dataSize, 40);
   for (let i = 0; i < frames; i++) {
+    if ((i & 4095) === 0) checkpoint();
+    if (!Number.isFinite(Math.fround(left[i])) || (right && !Number.isFinite(Math.fround(right[i]))))
+      throw new Error('nonfinite output at frame ' + i);
     buf.writeFloatLE(left[i], 44 + i * channels * 4);
     if (right) buf.writeFloatLE(right[i], 44 + (i * 2 + 1) * 4);
   }

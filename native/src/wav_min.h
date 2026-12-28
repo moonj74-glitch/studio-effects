@@ -11,15 +11,46 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <chrono>
+#include <csignal>
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace se {
+inline volatile std::sig_atomic_t stopped = 0;
+inline void requestStop(int) { stopped = 1; }
+inline void watchStop() {
+  std::signal(SIGINT, requestStop);
+  std::signal(SIGTERM, requestStop);
+}
+inline void checkpoint() {
+  if (stopped) throw std::runtime_error("render cancelled");
+}
 
 struct WavData {
   uint32_t sampleRate = 0;
   std::vector<float> left;
   std::vector<float> right; // empty for mono
-  bool stereo() const { return !right.empty(); }
+  bool twoChannels = false;
+  bool stereo() const { return twoChannels || !right.empty(); }
 };
+
+inline void checkSize(size_t frames, unsigned channels) {
+  if ((channels != 1 && channels != 2) || frames > (UINT32_MAX - 44u) / (4u * channels))
+    throw std::runtime_error("WAV too large");
+}
+inline void checkRate(uint32_t sr) {
+  if (sr < 8000 || sr > 384000) throw std::runtime_error("unsupported sample rate");
+}
 
 namespace detail {
 
@@ -48,23 +79,21 @@ inline void wrfloat(std::vector<unsigned char>& b, size_t at, float v) {
 }  // namespace detail
 
 inline WavData readWav(const std::string& path) {
-  FILE* f = std::fopen(path.c_str(), "rb");
-  if (!f) throw std::runtime_error("cannot open input: " + path);
-  std::fseek(f, 0, SEEK_END);
-  const long size = std::ftell(f);
-  std::fseek(f, 0, SEEK_SET);
+  const auto size = std::filesystem::file_size(path);
+  if (size > UINT32_MAX) throw std::runtime_error("WAV too large");
+  std::ifstream f(path, std::ios::binary);
   std::vector<unsigned char> buf(static_cast<size_t>(size));
-  if (size > 0 && std::fread(buf.data(), 1, static_cast<size_t>(size), f) != static_cast<size_t>(size)) {
-    std::fclose(f);
+  if (!f.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(size)))
     throw std::runtime_error("cannot read input: " + path);
-  }
-  std::fclose(f);
 
   if (buf.size() < 12 || std::memcmp(buf.data(), "RIFF", 4) != 0 ||
       std::memcmp(buf.data() + 8, "WAVE", 4) != 0) {
     throw std::runtime_error("not a RIFF/WAVE file: " + path);
   }
-  uint16_t format = 0, channels = 0, bits = 0;
+  if (detail::rd32(buf.data()+4) != size-8) throw std::runtime_error("RIFF size mismatch");
+  bool haveFmt = false;
+  uint16_t format = 0, channels = 0, bits = 0, align = 0;
+  uint32_t byteRate = 0;
   uint32_t sampleRate = 0;
   const unsigned char* data = nullptr;
   uint32_t dataSize = 0;
@@ -73,31 +102,43 @@ inline WavData readWav(const std::string& path) {
     const unsigned char* id = buf.data() + pos;
     const uint32_t chunkSize = detail::rd32(buf.data() + pos + 4);
     const size_t body = pos + 8;
-    if (body + chunkSize > buf.size()) break;
-    if (std::memcmp(id, "fmt ", 4) == 0 && chunkSize >= 16) {
+    if (uint64_t(chunkSize) + (chunkSize & 1) > buf.size()-body) throw std::runtime_error("truncated WAV chunk");
+    if (std::memcmp(id, "fmt ", 4) == 0) {
+      if (haveFmt || chunkSize < 16) throw std::runtime_error("invalid fmt chunk");
+      haveFmt = true;
+      byteRate = detail::rd32(buf.data()+body+8);
+      align = detail::rd16(buf.data()+body+12);
       format = detail::rd16(buf.data() + body);
       channels = detail::rd16(buf.data() + body + 2);
       sampleRate = detail::rd32(buf.data() + body + 4);
       bits = detail::rd16(buf.data() + body + 14);
     } else if (std::memcmp(id, "data", 4) == 0) {
+      if (data) throw std::runtime_error("duplicate data chunk");
       data = buf.data() + body;
       dataSize = chunkSize;
     }
     pos = body + chunkSize + (chunkSize % 2);
   }
-  if (format == 0 || data == nullptr) {
+  if (pos != buf.size() || !haveFmt || data == nullptr) {
     throw std::runtime_error("missing fmt or data chunk: " + path);
   }
   if (channels < 1 || channels > 2) throw std::runtime_error("only mono/stereo supported");
   const uint32_t bytesPerSample = bits / 8;
-  if (bytesPerSample == 0) throw std::runtime_error("unsupported WAV bits=" + std::to_string(bits));
+  checkRate(sampleRate);
+  if (!(format == 3 && bits == 32) && !(format == 1 && (bits == 16 || bits == 24 || bits == 32)))
+    throw std::runtime_error("unsupported WAV format");
+  if (align != channels * bytesPerSample || byteRate != sampleRate * align || dataSize % align)
+    throw std::runtime_error("invalid WAV frame layout");
   const size_t frames = dataSize / (bytesPerSample * channels);
 
   WavData out;
+  checkSize(frames, channels);
+  out.twoChannels = channels == 2;
   out.sampleRate = sampleRate;
   out.left.resize(frames);
   if (channels == 2) out.right.resize(frames);
   for (size_t i = 0; i < frames; ++i) {
+    if ((i & 4095) == 0) checkpoint();
     for (uint16_t ch = 0; ch < channels; ++ch) {
       const size_t off = (i * channels + ch) * bytesPerSample;
       const unsigned char* p = data + off;
@@ -118,6 +159,7 @@ inline WavData readWav(const std::string& path) {
         throw std::runtime_error("unsupported WAV format=" + std::to_string(format) +
                                  " bits=" + std::to_string(bits));
       }
+      if (!std::isfinite(v)) throw std::runtime_error("nonfinite input at frame " + std::to_string(i));
       if (ch == 0) out.left[i] = static_cast<float>(v);
       else out.right[i] = static_cast<float>(v);
     }
@@ -128,16 +170,16 @@ inline WavData readWav(const std::string& path) {
 // Writes 32-bit float WAV. Refuses to overwrite an existing file (fail-closed,
 // same as wav.js writeWav with flag 'wx').
 inline void writeWav(const std::string& path, uint32_t sampleRate,
-                     const std::vector<float>& left, const std::vector<float>& right) {
-  FILE* probe = std::fopen(path.c_str(), "rb");
-  if (probe) {
-    std::fclose(probe);
-    throw std::runtime_error("refusing to overwrite existing file: " + path);
-  }
-  const uint16_t channels = right.empty() ? 1 : 2;
+                     const std::vector<float>& left, const std::vector<float>& right,
+                     bool emptyStereo = false) {
+  if (std::filesystem::exists(path)) throw std::runtime_error("refusing to overwrite existing file: " + path);
+  const uint16_t channels = emptyStereo || !right.empty() ? 2 : 1;
+  checkRate(sampleRate);
+  checkSize(left.size(), channels);
+  if (channels == 2 && left.size() != right.size()) throw std::runtime_error("unequal channels");
   const uint32_t frames = static_cast<uint32_t>(left.size());
   const uint32_t dataSize = frames * channels * 4;
-  std::vector<unsigned char> buf(44 + dataSize, 0);
+  std::vector<unsigned char> buf(44 + left.size() * channels * 4, 0);
   std::memcpy(buf.data(), "RIFF", 4);
   detail::wr32(buf, 4, 36 + dataSize);
   std::memcpy(buf.data() + 8, "WAVE", 4);
@@ -152,6 +194,9 @@ inline void writeWav(const std::string& path, uint32_t sampleRate,
   std::memcpy(buf.data() + 36, "data", 4);
   detail::wr32(buf, 40, dataSize);
   for (uint32_t i = 0; i < frames; ++i) {
+    if ((i & 4095) == 0) checkpoint();
+    if (!std::isfinite(left[i]) || (channels == 2 && !std::isfinite(right[i])))
+      throw std::runtime_error("nonfinite output at frame " + std::to_string(i));
     detail::wrfloat(buf, 44 + i * channels * 4, left[i]);
     if (channels == 2) detail::wrfloat(buf, 44 + (i * 2 + 1) * 4, right[i]);
   }
