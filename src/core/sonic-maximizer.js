@@ -77,7 +77,7 @@ module.exports = {
         }
       },
       reset() { channels.forEach((ch) => ch.reset()); },
-      tailSamples: Math.ceil(alignSamples) + 8
+      get tailSamples() { return amount === 0 ? 0 : Math.ceil(sr * 0.01); }
     };
   }
 };
