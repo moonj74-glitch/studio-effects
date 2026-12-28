@@ -98,6 +98,7 @@ class Compressor : public Core {
   }
 
   std::size_t tailSamples() const override {
+    if (p(kRatio) == 1 && p(kMakeupDb) == 0) return 0;
     return static_cast<std::size_t>(std::ceil((p(kReleaseMs) / 1000.0) * sr_));
   }
 

@@ -125,6 +125,7 @@ function create(sampleRate, options = {}) {
     },
 
     get tailSamples() {
+      if (params.ratio === 1 && params.makeupDb === 0) return 0;
       return Math.ceil((params.releaseMs / 1000) * sampleRate);
     },
   };
