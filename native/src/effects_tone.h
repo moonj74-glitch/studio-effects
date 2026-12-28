@@ -150,6 +150,7 @@ class HarmonicMaximizer : public Core {
 
  private:
   static constexpr double kQ = 0.7071067811865475244;
+  static constexpr double kDryKnee = 0.95;  // over-range dry protection knee (~ -0.45 dBFS)
 
   struct Channel {
     explicit Channel(double sr) {
@@ -163,12 +164,26 @@ class HarmonicMaximizer : public Core {
       const double high = x - low;
       const double shaped = shaper.process(high);
       const double harmonic = hp2.process(hp1.process(shaped));
-      const double headroom = 1 - std::abs(x);
+      if (amount == 0) return x;  // bit-exact bypass; filter state already advanced
+      // Bounded dry term (mirrors protectDry in harmonic-maximizer.js), then the
+      // headroom-limited add keeps |out| <= 1 for every finite x (sample peak only).
+      const double dry = protectDry(x);
+      const double headroom = 1 - std::abs(dry);
       double add = 0;
       if (headroom > 1e-9) {
         add = headroom * outClip.process((amount * 0.9 * harmonic) / headroom);
       }
-      return x + add;
+      return dry + add;
+    }
+
+    // Identity for |x| <= kDryKnee; above it a C1, monotonic approach to +/-1:
+    // d = 1 - W / (1 + (|x| - kDryKnee) / W), W = 1 - kDryKnee.
+    static double protectDry(double x) {
+      const double ax = std::abs(x);
+      if (!(ax > kDryKnee)) return x;
+      const double w = 1 - kDryKnee;
+      const double d = 1 - w / (1 + (ax - kDryKnee) / w);
+      return x < 0 ? -d : d;
     }
 
     void reset() {
@@ -276,14 +291,31 @@ class Drive : public Core {
                           {"toneHz", 500, 20000, 8000, "Hz"},
                           {"levelDb", -24, 12, 0, "dB"}}),
         channels_{Channel(sampleRate), Channel(sampleRate)},
-        glide_(1 - std::exp(-1000.0 / (kGlideMs * sampleRate))) {}
+        glide_(1 - std::exp(-1000.0 / (kGlideMs * sampleRate))),
+        protectRelease_(std::exp(-1.0 / (sampleRate * kProtectReleaseMs / 1000.0))),
+        protectHoldSamples_(static_cast<long>(std::lround(sampleRate * kProtectHoldMs / 1000.0))) {}
 
+  // Output protection mirrors src/core/drive.js exactly: after the output
+  // level, a stereo-linked sample-peak protector (instant attack, no
+  // lookahead, smooth release, ceiling 1.0, one gain for both channels).
+  // Exactly unity (legacy-identical output) while the unprotected output stays
+  // within full scale; never feeds back into filter state.
+  // Sample peak only; inter-sample (true) peak is not bounded.
+  // Peak hold (v2, mirrors drive.js): release is withheld for kProtectHoldMs
+  // after any sample whose protected output still reaches kProtectHoldRearm of
+  // the ceiling, so a steady tone gets a constant (non-modulating) gain and the
+  // tone lowpass attenuation is not refilled by gain-modulation sidebands.
   void process(float* left, float* right, std::size_t n) override {
     if (dirty_) updateCoefficients();
     if (n == 0) return;
     if (gain_ == 0) gain_ = driveGain_;
+    const bool hasRight = right != nullptr;
     double gain = gain_;
     const double out = outGain_;
+    const double release = protectRelease_;
+    double pg = protectGain_;
+    long hold = protectHold_;
+    const long holdSamples = protectHoldSamples_;
     double rest = std::tanh(gain * kBias);  // what silence gives; left in, it pops at the start
     for (std::size_t i = 0; i < n; ++i) {
       if (gain != driveGain_) {
@@ -291,17 +323,68 @@ class Drive : public Core {
         if (std::fabs(driveGain_ - gain) < 1e-5) gain = driveGain_;
         rest = std::tanh(gain * kBias);
       }
-      left[i] = static_cast<float>(channels_[0].process(left[i], gain, rest, out));
-      if (right) {
-        right[i] = static_cast<float>(channels_[1].process(right[i], gain, rest, out));
+      double yl = channels_[0].process(static_cast<double>(left[i]), gain, rest, out);
+      double yr = 0.0;
+      if (hasRight) {
+        yr = channels_[1].process(static_cast<double>(right[i]), gain, rest, out);
+      }
+
+      // --- linked sample-peak output protection ---
+      if (pg < 1.0) {
+        if (hold > 0) {
+          --hold;
+        } else {
+          pg = 1.0 - (1.0 - pg) * release;
+          if (1.0 - pg < kProtectSnap) {
+            pg = 1.0;
+          }
+        }
+      }
+      const double al = yl < 0.0 ? -yl : yl;
+      const double ar = yr < 0.0 ? -yr : yr;
+      const double pk = al > ar ? al : ar;
+      if (pk > kProtectCeiling) {
+        const double target = kProtectCeiling / pk;
+        if (target < pg) {
+          pg = target;
+        }
+      }
+      if (pg < 1.0 && pk * pg >= kProtectCeiling * kProtectHoldRearm) {
+        hold = holdSamples;
+      }
+      yl *= pg;  // pg == 1 -> unchanged (legacy-identical)
+      if (yl > kProtectCeiling) {
+        yl = kProtectCeiling;  // rounding guard only
+      } else if (yl < -kProtectCeiling) {
+        yl = -kProtectCeiling;
+      }
+      left[i] = static_cast<float>(yl);
+      if (hasRight) {
+        yr *= pg;
+        if (yr > kProtectCeiling) {
+          yr = kProtectCeiling;
+        } else if (yr < -kProtectCeiling) {
+          yr = -kProtectCeiling;
+        }
+        right[i] = static_cast<float>(yr);
       }
     }
     gain_ = gain;
+    protectGain_ = pg;
+    protectHold_ = hold;
   }
 
   void reset() override {
     for (auto& channel : channels_) channel.reset();
     gain_ = 0;
+    protectGain_ = 1.0;
+    protectHold_ = 0;
+  }
+
+  // Output-protection attenuation in dB (positive = attenuation, 0 = idle).
+  // Read-only meter; not a control.
+  double getOutputProtectionDb() const {
+    return protectGain_ < 1.0 ? -linToDb(protectGain_) : 0.0;
   }
 
  protected:
@@ -311,6 +394,11 @@ class Drive : public Core {
   static constexpr double kQ = 0.7071067811865475244;
   static constexpr double kBias = 0.05;
   static constexpr double kGlideMs = 50;  // a change of drive moves the resting level too, and a jump there is a click
+  static constexpr double kProtectCeiling = 1.0;
+  static constexpr double kProtectReleaseMs = 150.0;
+  static constexpr double kProtectSnap = 1e-9;
+  static constexpr double kProtectHoldMs = 50.0;
+  static constexpr double kProtectHoldRearm = 0.99;
 
   struct Channel {
     explicit Channel(double sr) : dc(sr, 20) {}
@@ -344,7 +432,11 @@ class Drive : public Core {
   double driveGain_ = 1;
   double outGain_ = 1;
   double glide_;
+  double protectRelease_ = 0.0;
+  long protectHoldSamples_ = 0;
   double gain_ = 0;  // the gain in use; 0 means start at driveGain_
+  double protectGain_ = 1.0;
+  long protectHold_ = 0;  // samples of hold remaining
 };
 
 }  // namespace se::fx

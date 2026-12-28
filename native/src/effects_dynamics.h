@@ -13,13 +13,20 @@ class Compressor : public Core {
             {"releaseMs", 10, 500, 120, "ms"},
             {"makeupDb", 0, 24, 0, "dB"},
         }),
-        follower_(sampleRate, p(kAttackMs), p(kReleaseMs)) {}
+        follower_(sampleRate, p(kAttackMs), p(kReleaseMs)),
+        protectRelease_(std::exp(-1.0 / (sampleRate * kProtectReleaseMs / 1000.0))) {}
 
+  // Output protection mirrors src/core/compressor.js exactly: a stereo-linked
+  // sample-peak protector after the compressor stage (instant attack, no
+  // lookahead, smooth release, ceiling 1.0). Exactly unity (legacy-identical
+  // output) while the compressor-stage output stays within full scale.
+  // Sample peak only; inter-sample (true) peak is not bounded.
   void process(float* left, float* right, std::size_t n) override {
     const bool hasRight = right != nullptr;
     const double threshold = p(kThresholdDb);
     const double slope = 1.0 - 1.0 / p(kRatio);
     const double makeupDb = p(kMakeupDb);
+    const double release = protectRelease_;
 
     for (std::size_t i = 0; i < n; ++i) {
       const double l = left[i];
@@ -36,9 +43,40 @@ class Compressor : public Core {
       gainReductionDb_ = reductionDb;
 
       const double gain = dbToLin(makeupDb - reductionDb);
-      left[i] = static_cast<float>(l * gain);
+
+      // --- linked sample-peak output protection ---
+      double pg = protectGain_;
+      if (pg < 1.0) {
+        pg = 1.0 - (1.0 - pg) * release;
+        if (1.0 - pg < kProtectSnap) {
+          pg = 1.0;
+        }
+      }
+      const double pk = (al > ar ? al : ar) * gain;
+      if (pk > kProtectCeiling) {
+        const double target = kProtectCeiling / pk;
+        if (target < pg) {
+          pg = target;
+        }
+      }
+      protectGain_ = pg;
+      const double g = gain * pg;
+
+      double yl = l * g;
+      if (yl > kProtectCeiling) {
+        yl = kProtectCeiling;  // rounding guard only
+      } else if (yl < -kProtectCeiling) {
+        yl = -kProtectCeiling;
+      }
+      left[i] = static_cast<float>(yl);
       if (hasRight) {
-        right[i] = static_cast<float>(r * gain);
+        double yr = r * g;
+        if (yr > kProtectCeiling) {
+          yr = kProtectCeiling;
+        } else if (yr < -kProtectCeiling) {
+          yr = -kProtectCeiling;
+        }
+        right[i] = static_cast<float>(yr);
       }
     }
   }
@@ -46,10 +84,17 @@ class Compressor : public Core {
   void reset() override {
     follower_.reset();
     gainReductionDb_ = 0.0;
+    protectGain_ = 1.0;
   }
 
+  // Compressor-stage gain reduction only (does not include output protection).
   double getGainReductionDb() const {
     return gainReductionDb_;
+  }
+
+  // Output-protection attenuation in dB (positive = attenuation, 0 = idle).
+  double getOutputProtectionDb() const {
+    return protectGain_ < 1.0 ? -linToDb(protectGain_) : 0.0;
   }
 
   std::size_t tailSamples() const override {
@@ -72,8 +117,14 @@ class Compressor : public Core {
     kMakeupDb,
   };
 
+  static constexpr double kProtectCeiling = 1.0;
+  static constexpr double kProtectReleaseMs = 150.0;
+  static constexpr double kProtectSnap = 1e-9;
+
   EnvelopeFollower follower_;
   double gainReductionDb_ = 0.0;
+  double protectRelease_ = 0.0;
+  double protectGain_ = 1.0;
 };
 
 class Gate : public Core {

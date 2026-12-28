@@ -23,7 +23,7 @@ of any format has been built or hosted yet — see "Blocked: VST3" below.**
 | modulation | `vibrato` | 100% wet pitch modulation via fractional delay | `rate depth` |
 | time-space | `delay` | Stereo feedback delay, loop lowpass, optional ping-pong | `timeMs feedback mix toneHz pingPong` |
 | time-space | `reverb` | Freeverb-style 8-comb + 4-allpass per channel, predelay | `roomSize damping wet dry predelayMs` |
-| dynamics-eq | `compressor` | Stereo-linked feed-forward compressor with GR metering | `thresholdDb ratio attackMs releaseMs makeupDb` |
+| dynamics-eq | `compressor` | Stereo-linked feed-forward compressor with GR metering and linked sample-peak output protection | `thresholdDb ratio attackMs releaseMs makeupDb` |
 | dynamics-eq | `gate` | Gate/expander with hold and range | `thresholdDb rangeDb attackMs releaseMs holdMs` |
 | dynamics-eq | `eq` | 3-band: low shelf / peaking mid / high shelf (RBJ biquads) | `lowFreqHz lowGainDb midFreqHz midQ midGainDb highFreqHz highGainDb` |
 | dynamics-eq | `drive` | Biased-tanh overdrive (even + odd harmonics), tone, level | `driveDb toneHz levelDb` |
@@ -41,7 +41,9 @@ of any format has been built or hosted yet — see "Blocked: VST3" below.**
 - `src/core/index.js` — registry (`listEffects()`, `getEffect(id)`).
 - `src/wav.js` — RIFF/WAVE read (PCM 16/24/32, float32, mono/stereo) and
   float32 write. **Writes always refuse to overwrite existing files.**
-- `src/standalone.js` — offline CLI harness (below).
+- `src/standalone.js` — offline CLI harness (below). Effect ids resolve only
+  through the registry's `getEffect` (15 ids); ids are never mapped to file
+  paths (see `tests/standalone-registry.test.js`).
 
 ## Standalone usage
 
@@ -118,12 +120,40 @@ parked with the toolchain question) must match. Fairlight VST3 and Pi LV2
   allocation-free per sample but no real-time host has run them.
 - Most measurements at 44.1 kHz (some at 48 kHz); other sample rates untested.
 - Behavior for inputs above 0 dBFS unverified; one-knob cores guarantee
-  peak ≤ 1 only for |input| ≤ 1. Delay has no output softclip (host
-  gain-staging responsibility); reverb wet path softclips by design. Drive at
-  default settings (driveDb=12, levelDb=0) can also exceed 0 dBFS — measured
-  output peak 1.12 on the 2026-12-19 synthetic input (input peak 0.55): tanh
-  saturation plus DC-block/tone-filter overshoot, no output limiter; use
-  `levelDb` to compensate (host gain-staging responsibility).
+  peak ≤ 1 only for |input| ≤ 1 — except harmonic maximizer, whose active
+  path (amount > 0) bounds output *sample* peak to ≤ 1 for any finite input
+  via a C1 dry knee from 0.95 (amount = 0 stays bit-exact bypass, so
+  over-range input passes through unchanged there). True (inter-sample) peak
+  is not bounded. See `tests/harmonic-overrange.test.js`. Compressor: after
+  the compressor stage, a stereo-linked output protector (one shared gain,
+  instant attack, no lookahead/latency, 150 ms one-pole release, ceiling 1.0)
+  bounds output *sample* peak to ≤ 1 for finite input at all supported
+  parameters (fixes STUDIO-04: makeup 24 dB + 100 ms attack reached
+  ≈ +27.5 dBFS). Protection is exactly unity, and output bit-identical to the
+  previous design, while the compressor-stage output stays within full scale.
+  Without lookahead, the first over-range samples are caught by an
+  instantaneous gain drop (clip-like on those samples). True peak is not
+  bounded. `getGainReductionDb()` still reports the compressor stage only;
+  protection is reported separately by `getOutputProtectionDb()` (no new UI).
+  See `tests/compressor-output-protection.test.js`. Delay has no output softclip (host
+  gain-staging responsibility); reverb wet path softclips by design. Drive:
+  the biased tanh stage is the intentional distortion and is unchanged, but
+  rest-offset removal, DC-block/tone-filter overshoot and up to +12 dB
+  `levelDb` previously let output exceed 0 dBFS (1.12 at defaults on the
+  2026-12-19 synthetic input; STUDIO-04 above +6.5 dBFS when active). After
+  `levelDb`, the same kind of stereo-linked sample-peak protector as the
+  compressor (one shared gain, instant attack, no lookahead/latency, 150 ms
+  one-pole release, ceiling 1.0) now bounds output *sample* peak to ≤ 1 for
+  finite input at all supported parameters; exactly unity (bit-identical to
+  the previous design) while the unprotected output stays within full scale.
+  True peak is not bounded. Read-only `getOutputProtectionDb()` meter, no new
+  UI. See `tests/drive-output-protection.test.js`. Drive v2 (2026-12-27): the
+  drive protector adds a 50 ms peak hold before its release (re-armed while
+  protected output is within 0.99 of the ceiling), so a steady tone gets a
+  constant gain; previously the per-period gain ripple put intermodulation
+  products on harmonics after the tone filter and defeated `toneHz` (2420 Hz
+  cut 1.93 dB instead of > 10 dB). See `tests/drive-tone-protection.test.js`.
+  The compressor protector is unchanged.
 - Harmonic maximizer and drive generate odd harmonics (drive also even, via
   intentional bias); harmonic maximizer's 2f does not rise (odd-symmetric
   shaper) — documented, not a defect.

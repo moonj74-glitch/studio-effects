@@ -3,8 +3,23 @@
 // Detector: EnvelopeFollower on max(|L|,|R|) (stereo-linked).
 // Gain computer: soft-knee-free feed-forward law above threshold.
 // Pure JS math only: no Node APIs, no per-sample allocation.
+//
+// Output protection (STUDIO-04): after the compressor stage, a stereo-linked
+// sample-peak protector keeps every output SAMPLE within [-1, 1] for finite
+// input at any supported parameter setting (e.g. makeup 24 dB with a 100 ms
+// attack). One protection gain is shared by both channels (no image shift).
+// Instant attack (no lookahead, no added latency), smooth exponential release.
+// While the compressor-stage output stays within full scale the protection
+// gain is exactly 1, so output is bit-identical to the unprotected design.
+// Only SAMPLE peak is bounded; inter-sample (true) peak is NOT bounded.
+// getGainReductionDb() still reports the compressor stage only; protection
+// reduction is reported separately by getOutputProtectionDb().
 
 const { clamp, dbToLin, linToDb, EnvelopeFollower } = require('./dsp-util');
+
+const PROTECT_CEILING = 1;          // sample-peak ceiling (linear, 0 dBFS)
+const PROTECT_RELEASE_MS = 150;     // protection release time constant
+const PROTECT_SNAP = 1e-9;          // snap back to exact unity below this deficit
 
 const PARAM_DEFS = [
   { name: 'thresholdDb', min: -60, max: 0, default: -18, unit: 'dB' },
@@ -20,6 +35,8 @@ function create(sampleRate, options = {}) {
 
   const follower = new EnvelopeFollower(sampleRate, params.attackMs, params.releaseMs);
   let gainReductionDb = 0;
+  const protectRelease = Math.exp(-1 / (sampleRate * PROTECT_RELEASE_MS / 1000));
+  let protectGain = 1;
 
   function findDef(name) {
     for (const d of PARAM_DEFS) if (d.name === name) return d;
@@ -61,19 +78,50 @@ function create(sampleRate, options = {}) {
         if (envDb > threshold) gr = (envDb - threshold) * slope;
         gainReductionDb = gr;
         const gain = dbToLin(makeupDb - gr);
-        left[i] = l * gain;
-        if (hasRight) right[i] = r * gain;
+
+        // --- linked sample-peak output protection ---
+        let pg = protectGain;
+        if (pg < 1) {
+          pg = 1 - (1 - pg) * protectRelease;
+          if (1 - pg < PROTECT_SNAP) pg = 1;
+        }
+        const pk = (al > ar ? al : ar) * gain; // compressor-stage output peak, both channels
+        if (pk > PROTECT_CEILING) {
+          const target = PROTECT_CEILING / pk;
+          if (target < pg) pg = target;
+        }
+        protectGain = pg;
+        const g = gain * pg; // pg === 1 -> g === gain exactly (legacy-identical)
+
+        let yl = l * g;
+        if (yl > PROTECT_CEILING) yl = PROTECT_CEILING;       // rounding guard only
+        else if (yl < -PROTECT_CEILING) yl = -PROTECT_CEILING;
+        left[i] = yl;
+        if (hasRight) {
+          let yr = r * g;
+          if (yr > PROTECT_CEILING) yr = PROTECT_CEILING;
+          else if (yr < -PROTECT_CEILING) yr = -PROTECT_CEILING;
+          right[i] = yr;
+        }
       }
     },
 
     reset() {
       follower.reset();
       gainReductionDb = 0;
+      protectGain = 1;
     },
 
-    // Current gain reduction in dB (positive = attenuation), for metering/tests.
+    // Compressor-stage gain reduction in dB (positive = attenuation), for
+    // metering/tests. Does NOT include output protection.
     getGainReductionDb() {
       return gainReductionDb;
+    },
+
+    // Output-protection attenuation in dB (positive = attenuation, 0 = idle),
+    // separate from the compressor-stage meter above.
+    getOutputProtectionDb() {
+      return protectGain < 1 ? -linToDb(protectGain) : 0;
     },
 
     get tailSamples() {

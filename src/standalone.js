@@ -3,9 +3,9 @@
 // Usage: node src/standalone.js <input.wav> <output.wav> <effectId> [param=value ...]
 // The output is always a new 32-bit float WAV; existing files are never overwritten.
 
-const fs = require('fs');
 const path = require('path');
 const { readWav, writeWav } = require('./wav');
+const { getEffect } = require('./core/index');
 
 const BLOCK = 4096;
 
@@ -25,12 +25,17 @@ function main(argv) {
     console.error('refusing to overwrite the input file');
     return 2;
   }
-  const modulePath = path.join(__dirname, 'core', effectId + '.js');
-  if (!fs.existsSync(modulePath)) {
+  // Resolve ONLY through the core registry (the 15 recognized ids). The id is
+  // never turned into a filesystem path, so traversal ('../x'), absolute
+  // paths, and non-effect modules in src/core (dsp-util, index) are refused
+  // without loading or executing anything.
+  let def;
+  try {
+    def = getEffect(effectId);
+  } catch (_) {
     console.error('unknown effect id: ' + effectId);
     return 2;
   }
-  const def = require(modulePath);
   const wav = readWav(input);
   const fx = def.create(wav.sampleRate);
   const applied = {};

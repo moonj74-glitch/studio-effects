@@ -4,13 +4,33 @@
 // waveshaper on the high band; the shaped signal is highpass-filtered to
 // isolate the generated harmonics, then added back to the dry signal through
 // a headroom-limited SoftClip stage, so the dry fundamental is preserved and
-// the output stays within [-1, 1]. amount = 0 is bit-exact unity.
+// the output stays within [-1, 1]. amount = 0 is bit-exact unity (filters keep
+// running so their state is identical to the active path).
+//
+// Over-range protection (amount > 0 only): the dry term passes through a
+// sample-wise knee. |x| <= DRY_KNEE is untouched (bit-identical to the
+// unprotected design); above it the magnitude is mapped by
+//   d = 1 - W / (1 + (|x| - DRY_KNEE) / W),  W = 1 - DRY_KNEE
+// which is continuous with slope 1 at the knee (C1), monotonic, and < 1 for
+// every finite x. The headroom-limited add then keeps |out| <= 1 for ANY
+// finite input. This bounds SAMPLE peak only; inter-sample (true) peak is
+// not bounded by this stage.
 const { clamp, Biquad, SoftClip } = require('./dsp-util');
 
 const SPLIT_HZ = 300;      // band split; fundamental region stays dry
 const HARM_HP_HZ = 900;    // isolate generated harmonics above the fundamental
 const MAX_DRIVE = 8;       // shaper drive at amount = 1
 const HARM_GAIN = 0.9;     // harmonic mix level at amount = 1
+const DRY_KNEE = 0.95;     // dry protection knee start (~ -0.45 dBFS)
+const DRY_KNEE_W = 1 - DRY_KNEE;
+
+// Bounded dry term: identity for |x| <= DRY_KNEE, smooth C1 approach to +/-1 above.
+function protectDry(x) {
+  const ax = Math.abs(x);
+  if (!(ax > DRY_KNEE)) return x;
+  const d = 1 - DRY_KNEE_W / (1 + (ax - DRY_KNEE) / DRY_KNEE_W);
+  return x < 0 ? -d : d;
+}
 
 module.exports = {
   id: 'harmonic-maximizer',
@@ -33,13 +53,16 @@ module.exports = {
           const high = x - low;
           const shaped = shaper.process(high);
           const harm = hp2.process(hp1.process(shaped));
-          // Headroom-limited add: |add| <= 1 - |x| keeps |out| <= 1 for |x| <= 1.
-          const hr = 1 - Math.abs(x);
+          if (a === 0) return x; // bit-exact bypass; filter state already advanced
+          // Bounded dry term, then headroom-limited add: |add| <= 1 - |d|
+          // keeps |out| <= 1 for every finite x.
+          const d = protectDry(x);
+          const hr = 1 - Math.abs(d);
           let add = 0;
           if (hr > 1e-9) {
             add = hr * outSc.process((a * HARM_GAIN * harm) / hr);
           }
-          return x + add; // a = 0 -> exactly x
+          return d + add;
         },
         reset() { lp.reset(); hp1.reset(); hp2.reset(); }
       };
