@@ -97,7 +97,8 @@ module.exports = {
         }
       },
       reset() { channels.forEach((ch) => ch.reset()); },
-      tailSamples: 512
+      // Ten 250 ms release constants for the sub-octave envelope.
+      get tailSamples() { return amount === 0 ? 0 : Math.ceil(sr * 2.5); }
     };
   }
 };

@@ -222,7 +222,7 @@ class BassEnhancer : public Core {
     for (auto& channel : channels_) channel.reset();
   }
 
-  std::size_t tailSamples() const override { return 512; }
+  std::size_t tailSamples() const override { return p(0) == 0 ? 0 : static_cast<size_t>(std::ceil(sr_ * 2.5)); }
 
  private:
   static constexpr double kQ = 0.7071067811865475244;
