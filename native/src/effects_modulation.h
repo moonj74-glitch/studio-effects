@@ -217,6 +217,7 @@ class Flanger : public Core {
 // ---------------------------------------------------------------------------
 class Phaser : public Core {
  public:
+  std::size_t tailSamples() const override { return p(3) == 0 ? 0 : static_cast<size_t>(std::ceil(sr_ * 0.6)); }
   explicit Phaser(double sampleRate)
       : Core(sampleRate,
              {

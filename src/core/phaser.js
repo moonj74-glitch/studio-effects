@@ -147,7 +147,7 @@ module.exports = {
         lfoL.reset(0);
         lfoR.reset(0.25);
       },
-      tailSamples: 0,
+      get tailSamples() { return state.mix === 0 ? 0 : Math.ceil(sr * 0.6); },
     };
     return fx;
   },
