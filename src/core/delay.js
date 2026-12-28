@@ -41,12 +41,14 @@ module.exports = {
       // Reading before the write at position d-1 returns the sample written
       // exactly d samples ago (DelayLine.read semantics).
       readPos = Math.max(d - 1, 0);
-      // Number of repeats until feedback decays below TAIL_TARGET_DB.
+      // Allow for accumulated feedback (1/(1-fb)), fractional reads and
+      // filter memory. Use a 20 dB margin before the explicit time cap.
       const fb = state.feedback;
       let repeats;
       if (fb <= 0) repeats = 1;
-      else repeats = Math.log(Math.pow(10, TAIL_TARGET_DB / 20)) / Math.log(fb);
-      let tail = Math.ceil((repeats + 1) * d);
+      else repeats = Math.ceil(Math.log(Math.pow(10, (TAIL_TARGET_DB - 20) / 20) * (1 - fb)) / Math.log(fb));
+      const lag = fb > 0 ? 1 + 2 * sr / (2 * Math.PI * state.toneHz) : 0;
+      let tail = Math.ceil((repeats + 1) * (d + lag));
       const cap = Math.round(TAIL_CAP_SEC * sr);
       if (tail > cap) tail = cap;
       if (tail < 1) tail = 1;
@@ -81,6 +83,7 @@ module.exports = {
             state.toneHz = clamp(value, 500, 20000);
             lpL.setCutoff(state.toneHz, sr);
             lpR.setCutoff(state.toneHz, sr);
+            updateDerived();
             break;
           case 'pingPong':
             state.pingPong = clamp(value, 0, 1);
@@ -141,7 +144,7 @@ module.exports = {
       },
     };
     Object.defineProperty(fx, 'tailSamples', {
-      get: () => tailSamples,
+      get: () => state.mix === 0 ? 0 : tailSamples,
       enumerable: true,
     });
     return fx;

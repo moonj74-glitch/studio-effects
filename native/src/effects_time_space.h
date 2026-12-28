@@ -64,7 +64,7 @@ class Delay : public Core {
     lpR_.reset();
   }
 
-  std::size_t tailSamples() const override { return tail_; }
+  std::size_t tailSamples() const override { return p(2) == 0 ? 0 : tail_; }
 
  protected:
   void changed(std::size_t index) override {
@@ -73,6 +73,7 @@ class Delay : public Core {
     } else if (index == 3) {
       lpL_.setCutoff(p(3), sr_);
       lpR_.setCutoff(p(3), sr_);
+      updateDerived();
     }
   }
 
@@ -89,9 +90,10 @@ class Delay : public Core {
     if (fb <= 0) {
       repeats = 1;
     } else {
-      repeats = std::log(std::pow(10.0, kTailTargetDb / 20.0)) / std::log(fb);
+      repeats = std::ceil(std::log(std::pow(10.0, (kTailTargetDb - 20) / 20.0) * (1 - fb)) / std::log(fb));
     }
-    double tail = std::ceil((repeats + 1) * d);
+    const double lag = fb > 0 ? 1 + 2 * sr_ / (2 * kPi * p(3)) : 0;
+    double tail = std::ceil((repeats + 1) * (d + lag));
     const double cap = std::round(kTailCapSec * sr_);
     if (tail > cap) tail = cap;
     if (tail < 1) tail = 1;
