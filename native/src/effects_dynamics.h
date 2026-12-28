@@ -145,6 +145,9 @@ class Gate : public Core {
   void process(float* left, float* right, std::size_t n) override {
     const bool hasRight = right != nullptr;
     const double threshold = p(kThresholdDb);
+    if (!n) return;
+    if (!started_ || p(kRangeDb) == 0) gain_ = closedGain_;
+    started_ = true;
 
     for (std::size_t i = 0; i < n; ++i) {
       const double l = left[i];
@@ -173,11 +176,13 @@ class Gate : public Core {
 
   void reset() override {
     detector_.reset();
+    started_ = false;
     gain_ = closedGain_;
     holdCount_ = holdSamples_ + 1.0;
   }
 
   std::size_t tailSamples() const override {
+    if (p(kRangeDb) == 0) return 0;
     return static_cast<std::size_t>(
         std::ceil(((p(kHoldMs) + p(kReleaseMs)) / 1000.0) * sr_));
   }
@@ -214,6 +219,7 @@ class Gate : public Core {
   double releaseCoef_ = 0.0;
   double holdSamples_ = 0.0;
   double closedGain_ = 1.0;
+  bool started_ = false;
 };
 
 class Eq : public Core {

@@ -27,6 +27,7 @@ function create(sampleRate, options = {}) {
   let releaseCoef = 0;
   let holdSamples = 0;
   let closedGain = 1;
+  let started = false;
 
   function updateCoeffs() {
     attackCoef = Math.exp(-1 / (sampleRate * Math.max(params.attackMs, 0.01) / 1000));
@@ -65,6 +66,9 @@ function create(sampleRate, options = {}) {
       const n = left.length;
       const hasRight = right != null;
       const threshold = params.thresholdDb;
+      if (!n) return;
+      if (!started || params.rangeDb === 0) gain = closedGain;
+      started = true;
       for (let i = 0; i < n; i++) {
         const l = left[i];
         const r = hasRight ? right[i] : 0;
@@ -88,11 +92,13 @@ function create(sampleRate, options = {}) {
 
     reset() {
       detector.reset();
+      started = false;
       gain = closedGain;
       holdCount = holdSamples + 1;
     },
 
     get tailSamples() {
+      if (params.rangeDb === 0) return 0;
       return Math.ceil(((params.holdMs + params.releaseMs) / 1000) * sampleRate);
     },
   };
