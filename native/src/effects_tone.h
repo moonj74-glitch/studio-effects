@@ -295,6 +295,8 @@ class Drive : public Core {
         protectRelease_(std::exp(-1.0 / (sampleRate * kProtectReleaseMs / 1000.0))),
         protectHoldSamples_(static_cast<long>(std::lround(sampleRate * kProtectHoldMs / 1000.0))) {}
 
+  std::size_t tailSamples() const override { return static_cast<size_t>(std::ceil(sr_ * 0.1)); }
+
   // Output protection mirrors src/core/drive.js exactly: after the output
   // level, a stereo-linked sample-peak protector (instant attack, no
   // lookahead, smooth release, ceiling 1.0, one gain for both channels).

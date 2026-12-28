@@ -173,7 +173,8 @@ function create(sampleRate, options = {}) {
       return protectGain < 1 ? -linToDb(protectGain) : 0;
     },
 
-    tailSamples: 0,
+    // Allow the 20 Hz DC blocker and tone filter to settle.
+    tailSamples: Math.ceil(sampleRate * 0.1),
   };
   return fx;
 }

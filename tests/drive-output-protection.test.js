@@ -368,7 +368,14 @@ test('drive protection: parameter contract unchanged', () => {
   const fx = drive.create(44100);
   assert.deepEqual(fx.parameters.map((p) => [p.name, p.min, p.max, p.default]), [
     ['driveDb', 0, 40, 12], ['toneHz', 500, 20000, 8000], ['levelDb', -24, 12, 0]]);
-  assert.equal(fx.tailSamples, 0);
+  assert.equal(fx.tailSamples, 4410);
+  fx.process(Float32Array.of(0.5), null);
+  const tail = new Float32Array(fx.tailSamples);
+  fx.process(tail, null);
+  assert.ok(tail.some(v => Math.abs(v) > 0.01), 'capture the end transient');
+  const extra = new Float32Array(4096);
+  fx.process(extra, null);
+  assert.ok(extra.every(v => Math.abs(v) < 0.001), 'filter has settled');
 });
 
 // ---------------- native C++ parity (optional; skips without exe) ----------------
