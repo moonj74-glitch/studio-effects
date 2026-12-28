@@ -115,6 +115,7 @@ module.exports = {
         lfoR.reset(0.25);
       },
       get tailSamples() { // until the loudest build-up the feedback allows, 1 / (1 - g), has rung down to -60 dB
+        if (state.mix === 0) return 0;
         const g = Math.abs(state.feedback);
         const repeats = g > 0 ? Math.log(0.001 * (1 - g)) / Math.log(g) : 0;
         const filter = g > 0 ? Math.log(1000) / (2 * Math.PI * FEEDBACK_HP_HZ) : 0; // what the feedback filter still holds
