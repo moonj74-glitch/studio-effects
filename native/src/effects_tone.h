@@ -140,7 +140,7 @@ class HarmonicMaximizer : public Core {
     for (auto& channel : channels_) channel.reset();
   }
 
-  std::size_t tailSamples() const override { return 512; }
+  std::size_t tailSamples() const override { return p(0) == 0 ? 0 : std::max<size_t>(512, static_cast<size_t>(std::ceil(sr_ * 0.01))); }
 
  protected:
   void changed(std::size_t) override {

@@ -99,7 +99,7 @@ module.exports = {
         }
       },
       reset() { channels.forEach((ch) => ch.reset()); },
-      tailSamples: 512
+      get tailSamples() { return amount === 0 ? 0 : Math.max(512, Math.ceil(sr * 0.01)); }
     };
   }
 };
