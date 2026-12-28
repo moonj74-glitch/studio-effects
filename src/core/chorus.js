@@ -125,7 +125,7 @@ module.exports = {
           lfoR[v].reset(phaseR[v]);
         }
       },
-      tailSamples: Math.ceil(((BASE_DELAY_MS + DEV_DELAY_MS) / 1000) * sr),
+      get tailSamples() { return state.mix === 0 ? 0 : Math.ceil(((BASE_DELAY_MS + DEV_DELAY_MS) / 1000) * sr); },
     };
     return fx;
   },

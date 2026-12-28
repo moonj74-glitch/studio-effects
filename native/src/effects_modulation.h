@@ -89,6 +89,7 @@ class Chorus : public Core {
   }
 
   std::size_t tailSamples() const override {
+    if (p(2) == 0) return 0;
     return static_cast<std::size_t>(
         std::ceil(((kBaseDelayMs + kDevDelayMs) / 1000.0) * sr_));
   }
