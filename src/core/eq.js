@@ -87,7 +87,9 @@ function create(sampleRate, options = {}) {
       lowR.reset(); midR.reset(); highR.reset();
     },
 
-    tailSamples: 0,
+    get tailSamples() {
+      return params.lowGainDb || params.midGainDb || params.highGainDb ? Math.ceil(sampleRate * 0.5) : 0;
+    },
   };
   return fx;
 }

@@ -225,6 +225,9 @@ class Gate : public Core {
 
 class Eq : public Core {
  public:
+  std::size_t tailSamples() const override {
+    return p(kLowGainDb) || p(kMidGainDb) || p(kHighGainDb) ? static_cast<size_t>(std::ceil(sr_ * 0.5)) : 0;
+  }
   explicit Eq(double sampleRate)
       : Core(sampleRate, {
             {"lowFreqHz", 20, 500, 120, "Hz"},
