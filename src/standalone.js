@@ -1,11 +1,12 @@
 'use strict';
 // Standalone offline harness: process a WAV file through one DSP core.
 // Usage: node src/standalone.js <input.wav> <output.wav> <effectId> [param=value ...]
+//        node src/standalone.js list [effectId]    the effects, or one effect's settings
 // The output is always a new 32-bit float WAV; existing files are never overwritten.
 
 const path = require('path');
 const { readWav, writeWav, checkSize } = require('./wav');
-const { getEffect } = require('./core/index');
+const { getEffect, listEffects } = require('./core/index');
 
 const BLOCK = 4096;
 
@@ -15,10 +16,25 @@ function peak(arr) {
   return p;
 }
 
+const NAMES = () => 'effects: ' + listEffects().map(e => e.id).join(' ');
+const USAGE = 'usage: node src/standalone.js <input.wav> <output.wav> <effectId> [param=value ...]\n' +
+  '       node src/standalone.js list [effectId]';
+
+function list(id) {
+  if (!id) { console.log(listEffects().map(e => e.id.padEnd(20) + e.displayName).join('\n')); return 0; }
+  let def;
+  try { def = getEffect(id); } catch (_) { console.error('unknown effect id: ' + id + '\n' + NAMES()); return 2; }
+  for (const p of def.create(44100).parameters)
+    console.log(`${p.name.padEnd(20)}${p.min} to ${p.max}${p.unit ? ' ' + p.unit : ''}, normally ${p.default}`);
+  return 0;
+}
+
 function main(argv, checkpoint = () => {}) {
+  if (argv.length <= 2 && argv[0] === 'list') return list(argv[1]);
+  if (argv[0] === '--help' || argv[0] === '-h') { console.log(USAGE + '\n' + NAMES()); return 0; }
   const [input, output, effectId, ...paramArgs] = argv;
   if (!input || !output || !effectId) {
-    console.error('usage: node src/standalone.js <input.wav> <output.wav> <effectId> [param=value ...]');
+    console.error(USAGE + '\n' + NAMES());
     return 2;
   }
   if (path.resolve(input) === path.resolve(output)) {
@@ -33,7 +49,7 @@ function main(argv, checkpoint = () => {}) {
   try {
     def = getEffect(effectId);
   } catch (_) {
-    console.error('unknown effect id: ' + effectId);
+    console.error('unknown effect id: ' + effectId + '\n' + NAMES());
     return 2;
   }
   checkpoint();

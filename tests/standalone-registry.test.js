@@ -110,3 +110,23 @@ test('standalone: all 15 registered effect ids still process (exit 0) with valid
   assert.throws(() => main([input, path.join(dir, 'r.wav'), 'drive', 'nosuch=1']), /unknown parameter/);
   assert.equal(main([input, path.join(dir, 's.wav')]), 2, 'missing effect id -> usage');
 });
+
+test('standalone: a wrong name shows the right ones, and list shows an effect\'s settings', () => {
+  const run = (...a) => spawnSync(process.execPath, [JS_CLI, ...a], { encoding: 'utf8' });
+  const ids = listEffects().map(e => e.id);
+  const { dir, input } = setup();
+  try {
+    const wrong = run(input, path.join(dir, 'x.wav'), 'revreb');
+    assert.equal(wrong.status, 2);
+    for (const id of ids) assert.ok(wrong.stderr.includes(id), id);
+    assert.ok(!fs.existsSync(path.join(dir, 'x.wav')));
+    const all = run('list');
+    assert.equal(all.status, 0);
+    assert.deepEqual(all.stdout.trim().split('\n').map(l => l.split(' ')[0]), ids);
+    const one = run('list', 'reverb');
+    assert.equal(one.status, 0);
+    assert.match(one.stdout, /wet\s+0 to 1, normally 0\.3/);
+    assert.equal(run('list', 'nothing').status, 2);
+    assert.equal(run('--help').status, 0);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

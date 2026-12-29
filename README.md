@@ -49,6 +49,8 @@ of any format has been built or hosted yet — see "Blocked: VST3" below.**
 
 ```
 node src/standalone.js <input.wav> <output.wav> <effectId> [param=value ...]
+node src/standalone.js list                 # the effects
+node src/standalone.js list reverb          # one effect's settings
 node src/standalone.js in.wav out.wav reverb wet=0.4 roomSize=0.7
 node src/standalone.js in.wav out.wav sonic-maximizer amount=0.8
 ```
