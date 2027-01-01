@@ -3,6 +3,7 @@
 #include "effects_modulation.h"
 #include "effects_time_space.h"
 #include "effects_dynamics.h"
+#include "output_limiter.h"
 #include <string_view>
 
 namespace se::fx {
@@ -41,4 +42,25 @@ inline std::unique_ptr<Core> makeCore(std::string_view key,double sr) {
   for(const auto& item:catalog) if(key==item.key) return makeCore(item.id,sr);
   throw std::invalid_argument("unknown native effect");
 }
+
+// An effect with the safety limiter behind it, for the plug-ins. Same settings, later by latencySamples().
+class Guarded final : public Core {
+ public:
+  explicit Guarded(std::unique_ptr<Core> effect)
+      : Core(effect->sampleRate(), effect->parameters()), effect_(std::move(effect)), limiter_(sr_) {}
+  void process(float* left, float* right, std::size_t n) override {
+    effect_->process(left, right, n);
+    limiter_.process(left, right, n);
+  }
+  void reset() override { effect_->reset(); limiter_.reset(); }
+  std::size_t tailSamples() const override { return effect_->tailSamples(); }
+  std::size_t latencySamples() const override { return limiter_.latency(); }
+ protected:
+  void changed(std::size_t i) override { effect_->set(i, p(i)); }
+ private:
+  std::unique_ptr<Core> effect_;
+  OutputLimiter limiter_;
+};
+inline std::unique_ptr<Core> makeGuarded(EffectId id, double sr) { return std::make_unique<Guarded>(makeCore(id, sr)); }
+inline std::unique_ptr<Core> makeGuarded(std::string_view key, double sr) { return std::make_unique<Guarded>(makeCore(key, sr)); }
 }  // namespace se::fx

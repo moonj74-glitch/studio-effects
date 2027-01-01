@@ -50,7 +50,8 @@ inline const std::vector<Plugin>& plugins() {
 inline std::unique_ptr<Core> makePluginCore(const Plugin& plugin,double sr) {
   if (!std::isfinite(sr) || sr < 8000 || sr > 384000)
     throw std::invalid_argument("unsupported sample rate");
+  // Tremolo only ever turns the sound down, so it needs no limiter and adds no delay.
   if (plugin.key == "tremolo") return std::make_unique<TremoloCore>(sr);
-  return fx::makeCore(plugin.key,sr);
+  return fx::makeGuarded(plugin.key,sr);
 }
 }  // namespace se::lv2

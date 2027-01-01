@@ -31,6 +31,7 @@ struct Instance {
   const float* inR = nullptr;
   float* outL = nullptr;
   float* outR = nullptr;
+  float* latency = nullptr;
   std::array<const float*, kMaxControls> controls{};
   std::array<double, kMaxControls> lastControls{};
   std::array<bool, kMaxControls> controlValid{};
@@ -151,6 +152,8 @@ void connectPort(LV2_Handle handle, uint32_t port, void* data) {
     if (idx < inst->controlCount) {
       inst->controls[idx] = static_cast<const float*>(data);
       inst->controlValid[idx] = false;
+    } else if (idx == inst->controlCount) {
+      inst->latency = static_cast<float*>(data);
     }
   }
 }
@@ -168,6 +171,7 @@ void run(LV2_Handle handle, uint32_t sampleCount) {
   if (inst == nullptr || !inst->core) return;
 
   applyControls(*inst);
+  if (inst->latency != nullptr) *inst->latency = static_cast<float>(inst->core->latencySamples());
   if (sampleCount == 0) return;
 
   // Required output buffers must be present; otherwise nothing safe to do.

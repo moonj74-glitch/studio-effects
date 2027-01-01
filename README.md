@@ -42,6 +42,8 @@ or an MP3 encoder rebuilds between the samples, at or under -1 dB.
   number means the effect is set too high. The limiter keeps that safe, not pretty.
 - `safety=off` leaves it out, for measuring an effect by itself.
 - It holds the level of a finished sound. It is not a loudness tool and not an effect.
+- The VST3 and LV2 plug-ins have it too, always on. It makes their sound about 2 ms late (90 samples at
+  44.1 kHz) and they tell the host, so a mix stays in time. Tremolo is left alone: it only turns sound down.
 
 ## Architecture
 

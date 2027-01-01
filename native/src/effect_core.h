@@ -40,7 +40,11 @@ class Core {
   virtual void process(float* left, float* right, std::size_t n) = 0;
   virtual void reset() = 0;
   virtual std::size_t tailSamples() const { return 0; }
+  virtual std::size_t latencySamples() const { return 0; }
  protected:
+  Core(double sampleRate, const std::vector<Parameter>& params) : sr_(sampleRate), params_(params) {
+    for (const auto& p : params_) values_.push_back(p.initial);
+  }
   double p(std::size_t i) const { return values_[i]; }
   virtual void changed(std::size_t) {}
   double sr_;

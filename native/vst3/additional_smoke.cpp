@@ -51,7 +51,7 @@ int main(int argc,char** argv) {
     verify(processor->queryInterface(IEditController::iid,reinterpret_cast<void**>(&controller))==kResultOk && controller,"controller");
     if(component && controller) {
       verify(component->initialize(nullptr)==kResultOk,"initialize");
-      auto reference=se::fx::makeCore(entry.id,44100);
+      auto reference=se::fx::makeGuarded(entry.id,44100);
       const auto specs=reference->parameters();
       verify(controller->getParameterCount()==static_cast<int32>(specs.size()),"parameter count");
       for(std::size_t p=0;p<specs.size();++p) {
@@ -76,6 +76,19 @@ int main(int argc,char** argv) {
       for(int j=0;j<n;++j)equal=equal&&std::isfinite(outL[j])&&std::isfinite(outR[j])&&std::abs(outL[j]-expectedL[j])<2e-5&&std::abs(outR[j]-expectedR[j])<2e-5;
       verify(equal,"VST3 audio matches the shared native core");
       verify(processor->getTailSamples()==reference->tailSamples(),"tail reported");
+      verify(processor->getLatencySamples()==reference->latencySamples() && processor->getLatencySamples()>0,"limiter delay reported");
+      // Far too loud a sound comes out of every effect at or under the limiter's ceiling.
+      component->setActive(false);component->setActive(true);
+      float loudest=0;
+      for(int block=0;block<40;++block) {
+        float hotL[n],hotR[n];
+        for(int j=0;j<n;++j){hotL[j]=static_cast<float>(4*std::sin((block*n+j)*.05));hotR[j]=static_cast<float>(3*std::cos((block*n+j)*.3));}
+        inCh[0]=hotL;inCh[1]=hotR;
+        verify(processor->process(data)==kResultOk,"loud process");
+        for(int j=0;j<n;++j)loudest=std::max({loudest,std::abs(outL[j]),std::abs(outR[j])});
+      }
+      inCh[0]=inL;inCh[1]=inR;
+      verify(loudest<=.8913f,"loud sound held at -1 dB");
       // Real sample offsets must affect only the span after each point.
       component->setActive(false);
       verify(component->setActive(true)==kResultOk && processor->setProcessing(true)==kResultOk,"reactivate and start");

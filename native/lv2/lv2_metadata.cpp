@@ -101,7 +101,7 @@ std::string number(double value) {
 void writePorts(std::ostream& out, const se::lv2::Plugin& plugin,
                 const std::vector<se::lv2::Parameter>& parameters) {
   std::unordered_set<std::string> symbols;
-  const std::size_t total = plugin.controlStart() + parameters.size();
+  const std::size_t total = plugin.controlStart() + parameters.size() + 1;
   auto endPort = [&](std::size_t index) {
     out << "  ] " << (index + 1 == total ? '.' : ';') << '\n';
   };
@@ -139,6 +139,15 @@ void writePorts(std::ostream& out, const se::lv2::Plugin& plugin,
         << "    lv2:default " << number(p.initial) << '\n';
     endPort(index);
   }
+  // How many samples later the sound comes out: the safety limiter looks ahead.
+  out << "  lv2:port [\n"
+      << "    a lv2:OutputPort, lv2:ControlPort ;\n"
+      << "    lv2:index " << total - 1 << " ;\n"
+      << "    lv2:symbol " << literal(controlSymbol("latency", symbols)) << " ;\n"
+      << "    lv2:name \"Latency\" ;\n"
+      << "    lv2:designation lv2:latency ;\n"
+      << "    lv2:portProperty lv2:reportsLatency, lv2:integer\n";
+  endPort(total - 1);
 }
 
 void writeMetadata(const fs::path& bundle, const std::string& binary) {

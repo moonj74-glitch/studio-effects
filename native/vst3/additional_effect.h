@@ -56,7 +56,7 @@ class AdditionalEffect : public SingleComponentEffect {
   tresult PLUGIN_API setupProcessing(ProcessSetup& setup) SMTG_OVERRIDE {
     if (setup.symbolicSampleSize != kSample32 || setup.maxSamplesPerBlock <= 0) return kResultFalse;
     try {
-      auto next = makeCore(id_, setup.sampleRate);
+      auto next = makeGuarded(id_, setup.sampleRate);
       for (std::size_t i = 0; i < specs_.size(); ++i) {
         const double value = desired_[i].load(std::memory_order_acquire);
         if (!next->set(i, value)) return kResultFalse;
@@ -89,6 +89,11 @@ class AdditionalEffect : public SingleComponentEffect {
   }
   tresult PLUGIN_API canProcessSampleSize(int32 symbolic) SMTG_OVERRIDE {
     return symbolic == kSample32 ? kResultOk : kResultFalse;
+  }
+
+  // The safety limiter looks ahead. The host plays the other tracks later by the same amount.
+  uint32 PLUGIN_API getLatencySamples() SMTG_OVERRIDE {
+    return core_ ? static_cast<uint32>(core_->latencySamples()) : 0;
   }
 
   uint32 PLUGIN_API getTailSamples() SMTG_OVERRIDE {

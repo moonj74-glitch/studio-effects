@@ -234,10 +234,10 @@ void verifyMetadata(const fs::path& bundle, const fs::path& binary) {
     details.expect("  lv2:microVersion 0 ;");
     const auto core = se::lv2::makePluginCore(plugin, metadataSampleRate);
     const auto& parameters = core->parameters();
-    const auto total = plugin.controlStart() + parameters.size();
+    const auto total = plugin.controlStart() + parameters.size() + 1;
     const unsigned channels = plugin.stereo ? 2 : 1;
     std::unordered_set<std::string> symbols;
-    for (std::size_t i = 0; i < total; ++i) {
+    for (std::size_t i = 0; i + 1 < total; ++i) {
       const bool audio = i < plugin.controlStart();
       const bool input = !audio || i < channels;
       const auto* direction = input ? "InputPort" : "OutputPort";
@@ -263,8 +263,16 @@ void verifyMetadata(const fs::path& bundle, const fs::path& binary) {
         details.number("    lv2:maximum ", p.max, " ;");
         details.number("    lv2:default ", p.initial, "");
       }
-      details.expect(i + 1 == total ? "  ] ." : "  ] ;");
+      details.expect("  ] ;");
     }
+    details.expect("  lv2:port [");
+    details.expect("    a lv2:OutputPort, lv2:ControlPort ;");
+    details.expect("    lv2:index " + std::to_string(total - 1) + " ;");
+    details.expect("    lv2:symbol " + literal(controlSymbol("latency", symbols)) + " ;");
+    details.expect("    lv2:name \"Latency\" ;");
+    details.expect("    lv2:designation lv2:latency ;");
+    details.expect("    lv2:portProperty lv2:reportsLatency, lv2:integer");
+    details.expect("  ] .");
   }
   manifest.end();
   details.end();
@@ -326,6 +334,8 @@ void exercise(const se::lv2::Plugin& plugin, const LV2_Descriptor& descriptor,
       instance.connect(3, (inPlace ? inR : outR).data() + 1);
     }
   };
+  float latency = -1;
+  instance.connect(controlPort(parameters.size()), &latency);
   connectAudio(false);
   instance.start();
   reference->reset();
@@ -376,6 +386,8 @@ void exercise(const se::lv2::Plugin& plugin, const LV2_Descriptor& descriptor,
   block(0, false, "zero frames", allConnected);
   block(1, false, "one frame", allConnected);
   block(257, false, "default controls", allConnected);
+  check(latency == static_cast<float>(reference->latencySamples()), "limiter delay not reported");
+  check(plugin.key == "tremolo" ? latency == 0 : latency > 0, "unexpected delay");
   for (unsigned pass = 0; pass < 2; ++pass) {
     for (std::size_t i = 0; i < parameters.size(); ++i) {
       const auto& p = parameters[i];
