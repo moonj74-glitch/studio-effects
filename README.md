@@ -38,8 +38,9 @@ or an MP3 encoder rebuilds between the samples, at or under -1 dB.
 
 - Sound that is already under -1 dB comes out unchanged, bit for bit.
 - The limit of the promise: sound with a lot of energy at the very top, above about 0.47 of the sample rate
-  (20.7 kHz at 44.1 kHz), can come out a little higher. Full-range white noise reached -0.1 dB on an exact
-  meter (Claude Duet, January 1, 2027). Nothing measured went over 0 dB.
+  (20.7 kHz at 44.1 kHz), can come out higher. The worst case measured: white noise through the EQ with every gain at +18 came to
+  +0.5 dB on an exact meter, which is over full scale between the samples (Claude Code PC seat, January 1, 2027).
+  That is noise, not music; FFmpeg's own meter never read over -0.5 dB.
 - It turns both sides down together, and starts 1.5 ms before the peak arrives.
 - The report of each run says how far it had to turn down (`mostReducedDb`). A large
   number means the effect is set too high. The limiter keeps that safe, not pretty.
