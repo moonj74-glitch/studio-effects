@@ -37,6 +37,9 @@ After every effect comes one shared last stage, `src/core/output-limiter.js`
 or an MP3 encoder rebuilds between the samples, at or under -1 dB.
 
 - Sound that is already under -1 dB comes out unchanged, bit for bit.
+- The limit of the promise: sound with a lot of energy at the very top, above about 0.47 of the sample rate
+  (20.7 kHz at 44.1 kHz), can come out a little higher. Full-range white noise reached -0.1 dB on an exact
+  meter (Claude Duet, January 1, 2027). Nothing measured went over 0 dB.
 - It turns both sides down together, and starts 1.5 ms before the peak arrives.
 - The report of each run says how far it had to turn down (`mostReducedDb`). A large
   number means the effect is set too high. The limiter keeps that safe, not pretty.
