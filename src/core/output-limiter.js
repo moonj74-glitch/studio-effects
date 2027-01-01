@@ -48,11 +48,11 @@ function createLimiter(sampleRate) {
   const quiet = TARGET / OVERSHOOT;
   const held = [new Float64Array(size), new Float64Array(size)];
   const need = new Float64Array(span), ease = new Float64Array(span);
-  let at, mark, between, envelope, sinceLoud, sinceNeed, sinceEase, lowest;
+  let at, mark, between, envelope, sinceLoud, sinceNeed, sinceEase, lowest, stereo;
 
   function reset() {
     held[0].fill(0); held[1].fill(0); need.fill(1); ease.fill(1);
-    at = mark = 0; between = 0; envelope = 1; lowest = 1;
+    at = mark = 0; stereo = false; between = 0; envelope = 1; lowest = 1;
     sinceLoud = sinceNeed = sinceEase = size;
   }
 
@@ -72,9 +72,10 @@ function createLimiter(sampleRate) {
 
   function process(left, right) {
     const channels = right ? 2 : 1;
+    if (stereo && !right) held[1].fill(0);   // or what was still waiting there would come out, too loud, when the right side is back
+    stereo = channels === 2;
     for (let n = 0; n < left.length; n++) {
       let loud = 0;
-      if (!right) held[1][at] = 0;           // or an old sound could come back when the right side does
       for (let ch = 0; ch < channels; ch++) {
         const v = ch ? right[n] : left[n];
         held[ch][at] = Number.isFinite(v) ? v : 0;

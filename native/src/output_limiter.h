@@ -45,6 +45,7 @@ class OutputLimiter {
     std::fill(need_.begin(), need_.end(), 1.0);
     std::fill(ease_.begin(), ease_.end(), 1.0);
     at_ = mark_ = 0;
+    stereo_ = false;
     between_ = 0;
     envelope_ = lowest_ = 1;
     sinceLoud_ = sinceNeed_ = sinceEase_ = size_;
@@ -52,9 +53,10 @@ class OutputLimiter {
 
   void process(float* left, float* right, std::size_t frames) {
     const std::size_t channels = right ? 2 : 1;
+    if (stereo_ && !right) std::fill(held_[1].begin(), held_[1].end(), 0.0);
+    stereo_ = right != nullptr;
     for (std::size_t n = 0; n < frames; ++n) {
       double loud = 0;
-      if (!right) held_[1][at_] = 0;
       for (std::size_t ch = 0; ch < channels; ++ch) {
         const double v = ch ? right[n] : left[n];
         held_[ch][at_] = std::isfinite(v) ? v : 0;
@@ -123,6 +125,7 @@ class OutputLimiter {
   std::array<std::vector<double>, 2> held_;
   std::vector<double> need_, ease_;
   std::size_t at_ = 0, mark_ = 0, sinceLoud_ = 0, sinceNeed_ = 0, sinceEase_ = 0;
+  bool stereo_ = false;
   double between_ = 0, envelope_ = 1, lowest_ = 1;
 };
 

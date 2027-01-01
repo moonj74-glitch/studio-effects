@@ -130,3 +130,14 @@ for (const [name, effect] of [['se-effects-standalone', hot], ['se-standalone', 
       assert.ok(p.on && q.on && p.mostReducedDb < -3 && Math.abs(p.mostReducedDb - q.mostReducedDb) < 1e-4);
     }
   });
+
+test('a right side that goes away and comes back never brings an old sound with it', () => {
+  // GPT, 2027-01-01: after 64 samples without it, an old right-hand sound came out at +12 dB.
+  for (const gap of [1, 16, 64, 199]) {
+    const fx = createLimiter(48000), right = new Float32Array(256);
+    fx.process(Float32Array.of(0), Float32Array.of(4));
+    fx.process(new Float32Array(gap), null);
+    fx.process(new Float32Array(256), right);
+    assert.ok(right.every(v => v === 0), 'after ' + gap);
+  }
+});

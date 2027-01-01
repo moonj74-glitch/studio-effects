@@ -16,13 +16,17 @@ struct Transport {
 };
 
 int main() {
-  se::OutputLimiter limiter(48000);
-  float left = 0, right = 4;
-  limiter.process(&left, &right, 1);
-  float mono[199]{}, l[128]{}, r[128]{};
-  limiter.process(mono, nullptr, 199);
-  limiter.process(l, r, 128);
-  std::cout << *std::max_element(r, r + 128) << ' ';
+  float ghost = 0;
+  for (const std::size_t gap : {1, 16, 64, 199}) {  // the gaps GPT tried
+    se::OutputLimiter limiter(48000);
+    float left = 0, right = 4;
+    limiter.process(&left, &right, 1);
+    float mono[199]{}, l[256]{}, r[256]{};
+    limiter.process(mono, nullptr, gap);
+    limiter.process(l, r, 256);
+    ghost = std::max(ghost, *std::max_element(r, r + 256));
+  }
+  std::cout << ghost << ' ';
 
   Transport t;
   t.setProcessing(true);

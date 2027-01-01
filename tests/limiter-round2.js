@@ -39,12 +39,14 @@ function both(rate, ...planes) {
 }
 
 test('right-replay: absent channel cannot reappear above full scale', () => {
-  const fx = createLimiter(48000), right = new Float32Array(128);
-  fx.process(Float32Array.of(0), Float32Array.of(4));
-  fx.process(new Float32Array(199), null);
-  fx.process(new Float32Array(128), right);
-  assert.equal(Math.max(...right), Number(ghost));
-  assert.ok(right.every(v => v === 0), 'JS and C++: right[' + right.findIndex(Boolean) + '] = ' + ghost);
+  for (const gap of [1, 16, 64, 199]) {
+    const fx = createLimiter(48000), right = new Float32Array(256);
+    fx.process(Float32Array.of(0), Float32Array.of(4));
+    fx.process(new Float32Array(gap), null);
+    fx.process(new Float32Array(256), right);
+    assert.ok(right.every(v => v === 0), 'after ' + gap + ' samples without a right side: ' + Math.max(...right));
+  }
+  assert.equal(Number(ghost), 0, 'C++');
 });
 
 test('transport-restart: separate takes without deactivation must not share audio', () => {
