@@ -9,7 +9,7 @@
 int main(int argc,char** argv) {
   se::watchStop();
   if (argc < 4) {
-    std::fprintf(stderr,"usage: se-effects-standalone input.wav output.wav effect [parameter=value ...]\n");
+    std::fprintf(stderr,"usage: se-effects-standalone input.wav output.wav effect [parameter=value ...] [safety=off]\n");
     return 2;
   }
   try {
@@ -28,10 +28,12 @@ int main(int argc,char** argv) {
     auto wav=se::readWav(input);
     const double inPeak = se::samplePeak(wav);
     se::Settings applied,cutoffs;
+    bool safety=true;
     auto core=se::fx::makeCore(effect,wav.sampleRate);
     const auto& params=core->parameters();
     for (int arg=4;arg<argc;++arg) {
       const std::string valuePair=argv[arg];
+      if (se::safetyArgument(valuePair,safety)) continue;
       const auto split=valuePair.find('=');
       if (split==std::string::npos || split==0) return 2;
       const auto name=valuePair.substr(0,split);
@@ -65,8 +67,9 @@ int main(int argc,char** argv) {
     const bool flatEq = effect=="eq" && core->get(1)==0 && core->get(4)==0 && core->get(6)==0;
     if (!flatEq) processRange(0,frames);
     processRange(frames,frames+tail);
+    const double reduced = safety ? se::limitWhole(wav.sampleRate,wav.left,wav.right,stereo) : 0;
     se::writeWav(output,wav.sampleRate,wav.left,wav.right,stereo);
-    se::report(effect,title,output,wav,frames,inPeak,applied,cutoffs);
+    se::report(effect,title,output,wav,frames,inPeak,applied,cutoffs,safety,reduced);
     return 0;
   } catch(const std::exception& e) {
     std::fprintf(stderr,"%s\n",e.what());

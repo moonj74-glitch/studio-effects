@@ -2,7 +2,7 @@
   "name": "studio-effects",
   "version": "0.1.0-draft",
   "private": true,
-  "description": "Wrapper-independent traditional-DSP audio effect cores with a standalone offline WAV harness. VST3/LV2/Fairlight wrappers are planned; no plug-in is built yet (no C++ toolchain on this PC).",
+  "description": "Wrapper-independent traditional-DSP audio effect cores with a standalone offline WAV harness, a shared safety limiter, and VST3 and LV2 wrappers that no host has loaded yet.",
   "type": "commonjs",
   "scripts": {
     "test": "node --test",

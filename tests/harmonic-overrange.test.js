@@ -301,7 +301,7 @@ for (const stereo of [true, false]) {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'se-harm-overrange-'));
       const input = path.join(dir, 'in.wav'), output = path.join(dir, 'out.wav');
       writeWav(input, sr, left, right);
-      const r = spawnSync(EXE, [input, output, 'harmonic-maximizer', 'amount=' + a], { encoding: 'utf8' });
+      const r = spawnSync(EXE, [input, output, 'harmonic-maximizer', 'amount=' + a, 'safety=off'], { encoding: 'utf8' });
       assert.equal(r.status, 0, r.stderr);
       const got = readWav(output);
       const cmp = (g, w, label) => {

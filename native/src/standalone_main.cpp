@@ -1,5 +1,5 @@
 // Native standalone offline harness — mirrors node src/standalone.js.
-// Usage: se-standalone <input.wav> <output.wav> <effectId> [param=value ...]
+// Usage: se-standalone <input.wav> <output.wav> <effectId> [param=value ...] [safety=off]
 // Exit codes match the JS CLI observably: 2 = usage/unknown effect/malformed
 // param arg/same file, 1 = runtime failures (unknown parameter name mirrors the
 // JS exception path; refusing to overwrite an existing output; unreadable WAV),
@@ -24,7 +24,7 @@ constexpr std::size_t kBlock = 4096; // same block size as src/standalone.js
 
 int mainImpl(int argc, char** argv) {
   if (argc < 4) {
-    std::fprintf(stderr, "usage: se-standalone <input.wav> <output.wav> <effectId> [param=value ...]\n");
+    std::fprintf(stderr, "usage: se-standalone <input.wav> <output.wav> <effectId> [param=value ...] [safety=off]\n");
     return 2;
   }
   const std::string input = argv[1];
@@ -54,8 +54,10 @@ int mainImpl(int argc, char** argv) {
 
   se::TremoloEngine fx(static_cast<double>(wav.sampleRate));
   se::Settings applied;
+  bool safety = true;
   for (int i = 4; i < argc; ++i) {
     const std::string arg = argv[i];
+    if (se::safetyArgument(arg, safety)) continue;
     const size_t eq = arg.find('=');
     if (eq == std::string::npos || eq == 0) {
       std::fprintf(stderr, "bad parameter argument: %s\n", arg.c_str());
@@ -86,6 +88,7 @@ int mainImpl(int argc, char** argv) {
     fx.process(wav.left.data() + pos, rptr ? rptr + pos : nullptr, n);
   }
   // tremolo tailSamples = 0: no silence flush needed (mirrors the JS CLI).
+  const double reduced = safety ? se::limitWhole(wav.sampleRate, wav.left, wav.right, wav.stereo()) : 0;
 
   try {
     se::writeWav(output, wav.sampleRate, wav.left, wav.right, wav.stereo());
@@ -93,7 +96,7 @@ int mainImpl(int argc, char** argv) {
     std::fprintf(stderr, "standalone: %s\n", e.what());
     return 1;
   }
-  se::report(effectId, "Tremolo", output, wav, frames, inPeak, applied, {});
+  se::report(effectId, "Tremolo", output, wav, frames, inPeak, applied, {}, safety, reduced);
   return 0;
 }
 

@@ -1,12 +1,14 @@
 'use strict';
 // Standalone offline harness: process a WAV file through one DSP core.
 // Usage: node src/standalone.js <input.wav> <output.wav> <effectId> [param=value ...]
+//        add safety=off to leave out the safety limiter that comes after every effect
 //        node src/standalone.js list [effectId]    the effects, or one effect's settings
 // The output is always a new 32-bit float WAV; existing files are never overwritten.
 
 const path = require('path');
 const { readWav, writeWav, checkSize } = require('./wav');
 const { getEffect, listEffects } = require('./core/index');
+const { limitWhole, CEILING_DB } = require('./core/output-limiter');
 
 const BLOCK = 4096;
 
@@ -17,7 +19,7 @@ function peak(arr) {
 }
 
 const NAMES = () => 'effects: ' + listEffects().map(e => e.id).join(' ');
-const USAGE = 'usage: node src/standalone.js <input.wav> <output.wav> <effectId> [param=value ...]\n' +
+const USAGE = 'usage: node src/standalone.js <input.wav> <output.wav> <effectId> [param=value ...] [safety=off]\n' +
   '       node src/standalone.js list [effectId]';
 
 function list(id) {
@@ -56,7 +58,9 @@ function main(argv, checkpoint = () => {}) {
   const wav = readWav(input, checkpoint);
   const fx = def.create(wav.sampleRate);
   const applied = {};
+  let safety = true;
   for (const arg of paramArgs) {
+    if (arg === 'safety=off' || arg === 'safety=on') { safety = arg === 'safety=on'; continue; }
     const eq = arg.indexOf('=');
     if (eq <= 0) { console.error('bad parameter argument: ' + arg); return 2; }
     const name = arg.slice(0, eq), text = arg.slice(eq + 1).replace(/^[ \t-\r]+|[ \t-\r]+$/g, '');
@@ -102,6 +106,7 @@ function main(argv, checkpoint = () => {}) {
     wav.left = concat([wav.left, tailL]);
     if (wav.right) wav.right = concat([wav.right, tailR]);
   }
+  const mostReducedDb = safety ? limitWhole(wav.sampleRate, wav.left, wav.right, checkpoint) : 0;
   writeWav(output, wav.sampleRate, wav.left, wav.right, checkpoint);
   const outPeak = Math.max(peak(wav.left), wav.right ? peak(wav.right) : 0);
   console.log(JSON.stringify({
@@ -110,7 +115,8 @@ function main(argv, checkpoint = () => {}) {
     effectiveCutoffsHz, tailFrames: tail,
     tailLimitReached: (effectId === 'delay' && tail === 10 * wav.sampleRate) ||
       (effectId === 'reverb' && tail === 8 * wav.sampleRate),
-    peakUnit: 'linear sample peak', inputPeak: inPeak, outputPeak: outPeak, output
+    peakUnit: 'linear sample peak', inputPeak: inPeak, outputPeak: outPeak,
+    safetyLimiter: { on: safety, ceilingDbTruePeak: CEILING_DB, mostReducedDb }, output
   }, null, 2));
   return 0;
 }

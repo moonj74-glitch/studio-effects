@@ -3,8 +3,10 @@
 Wrapper-independent traditional-DSP audio effect cores plus a standalone offline
 WAV harness. Built for section E of Jason Moon's 2026-12-18 assignment: one audio
 engine, several wrappers (Sound Forge VST3 first, then Fairlight VST3, Pi LV2,
-standalone). **Status: DSP cores + standalone harness DONE and tested. No plug-in
-of any format has been built or hosted yet — see "Blocked: VST3" below.**
+standalone). **Status: DSP cores + standalone harness done and tested. VST3 and
+LV2 plug-ins exist as source and have been built and tested without a host since
+December 19, 2026. None of them has been loaded in Sound Forge, Ardour or any
+other host yet.**
 
 — Vibe Computer Code
 
@@ -27,6 +29,19 @@ of any format has been built or hosted yet — see "Blocked: VST3" below.**
 | dynamics-eq | `gate` | Gate/expander with hold and range | `thresholdDb rangeDb attackMs releaseMs holdMs` |
 | dynamics-eq | `eq` | 3-band: low shelf / peaking mid / high shelf (RBJ biquads) | `lowFreqHz lowGainDb midFreqHz midQ midGainDb highFreqHz highGainDb` |
 | dynamics-eq | `drive` | Biased-tanh overdrive (even + odd harmonics), tone, level | `driveDb toneHz levelDb` |
+
+## The safety limiter
+
+After every effect comes one shared last stage, `src/core/output-limiter.js`
+(`native/src/output_limiter.h` in C++). It holds the true peak, the curve a player
+or an MP3 encoder rebuilds between the samples, at or under -1 dB.
+
+- Sound that is already under -1 dB comes out unchanged, bit for bit.
+- It turns both sides down together, and starts 1.5 ms before the peak arrives.
+- The report of each run says how far it had to turn down (`mostReducedDb`). A large
+  number means the effect is set too high. The limiter keeps that safe, not pretty.
+- `safety=off` leaves it out, for measuring an effect by itself.
+- It holds the level of a finished sound. It is not a loudness tool and not an effect.
 
 ## Architecture
 
@@ -53,6 +68,7 @@ node src/standalone.js list                 # the effects
 node src/standalone.js list reverb          # one effect's settings
 node src/standalone.js in.wav out.wav reverb wet=0.4 roomSize=0.7
 node src/standalone.js in.wav out.wav sonic-maximizer amount=0.8
+node src/standalone.js in.wav out.wav eq midGainDb=6 safety=off   # without the safety limiter
 ```
 
 Processes in 4096-frame blocks, flushes `tailSamples` of silence so delay/reverb

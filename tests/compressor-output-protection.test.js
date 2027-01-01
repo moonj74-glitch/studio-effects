@@ -293,7 +293,7 @@ for (const stereo of [true, false]) {
       const input = path.join(dir, 'in.wav'), output = path.join(dir, 'out.wav');
       writeWav(input, sr, left, right);
       const args = Object.keys(p).map((k) => k + '=' + p[k]);
-      const r = spawnSync(EXE, [input, output, 'compressor', ...args], { encoding: 'utf8' });
+      const r = spawnSync(EXE, [input, output, 'compressor', ...args, 'safety=off'], { encoding: 'utf8' });
       assert.equal(r.status, 0, r.stderr);
       const got = readWav(output);
       const cmp = (g, w, lbl) => {

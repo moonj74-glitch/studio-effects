@@ -23,7 +23,7 @@ for(const definition of cases) for(const stereo of [true,false]) {
     run(0,frames);run(frames,frames+tail);
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'se-native-fx-')), input=path.join(dir,'in.wav'), output=path.join(dir,'out.wav');
     writeWav(input,sr,left,right);
-    const r=spawnSync(exe,[input,output,definition.id,...args],{encoding:'utf8'});
+    const r=spawnSync(exe,[input,output,definition.id,...args, 'safety=off'],{encoding:'utf8'});
     assert.equal(r.status,0,r.stderr);
     const actual=readWav(output);
     function compare(got,expected){assert.equal(got.length,expected.length,definition.id+' frame count');let max=0;for(let i=0;i<got.length;i++){assert.ok(Number.isFinite(got[i]),'nonfinite output');max=Math.max(max,Math.abs(got[i]-expected[i]));}assert.ok(max<2e-5,'maximum sample error '+max);}

@@ -1,5 +1,6 @@
 #pragma once
 #include "wav_min.h"
+#include "output_limiter.h"
 #include <map>
 #include <iomanip>
 #include <sstream>
@@ -17,6 +18,12 @@ inline bool parseSetting(const std::string& raw, double& value) {
   char* end = nullptr;
   value = std::strtod(text.c_str(), &end);
   return end != text.c_str() && *end == 0 && std::isfinite(value);
+}
+// "safety=off" leaves out the limiter that comes after every effect. It is not a setting of any effect.
+inline bool safetyArgument(const std::string& arg, bool& safety) {
+  if (arg != "safety=off" && arg != "safety=on") return false;
+  safety = arg == "safety=on";
+  return true;
 }
 inline double samplePeak(const WavData& wav) {
   double result = 0;
@@ -46,7 +53,8 @@ inline std::string object(const Settings& values) {
 }
 inline void report(const std::string& effect, const std::string& title,
                    const std::string& path, const WavData& wav, size_t frames,
-                   double inputPeak, const Settings& applied, const Settings& cutoffs) {
+                   double inputPeak, const Settings& applied, const Settings& cutoffs,
+                   bool safety, double mostReducedDb) {
   const auto tail = wav.left.size() - frames;
   const bool capped = (effect == "delay" && tail == 10 * wav.sampleRate) ||
                       (effect == "reverb" && tail == 8 * wav.sampleRate);
@@ -58,7 +66,10 @@ inline void report(const std::string& effect, const std::string& title,
     << ",\"outputFrames\":" << wav.left.size() << ",\"tailFrames\":" << tail
     << ",\"tailLimitReached\":" << (capped ? "true" : "false")
     << ",\"peakUnit\":\"linear sample peak\",\"inputPeak\":" << inputPeak
-    << ",\"outputPeak\":" << samplePeak(wav) << ",\"output\":" << quote(path) << '}';
+    << ",\"outputPeak\":" << samplePeak(wav)
+    << ",\"safetyLimiter\":{\"on\":" << (safety ? "true" : "false")
+    << ",\"ceilingDbTruePeak\":" << OutputLimiter::kCeilingDb << ",\"mostReducedDb\":" << mostReducedDb
+    << "},\"output\":" << quote(path) << '}';
   std::puts(s.str().c_str());
 }
 } // namespace se
