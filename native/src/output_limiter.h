@@ -16,7 +16,7 @@ class OutputLimiter {
   explicit OutputLimiter(double sampleRate)
       : span_(static_cast<std::size_t>(std::max(48.0, std::round(sampleRate * 0.0015))) + 1),
         latency_(kHalf + span_ - 1), size_(latency_ + 2 * kHalf + 1),
-        target_(std::pow(10.0, -1.2 / 20)), release_(1 - std::exp(-1 / (sampleRate * 0.08))),
+        target_(std::pow(10.0, -1.1 / 20)), release_(1 - std::exp(-1 / (sampleRate * 0.08))),
         need_(span_, 1), ease_(span_, 1) {
     for (auto& held : held_) held.assign(size_, 0);
     double overshoot = 0;
@@ -25,7 +25,9 @@ class OutputLimiter {
       double sum = 0, loud = 0;
       for (std::size_t k = 0; k < 2 * kHalf; ++k) {
         const double x = double(k) - double(kHalf - 1) - double(p) / kPhases;
-        row[k] = std::sin(kPi * x) / (kPi * x) * std::cos(kPi * x / (2 * (kHalf + 1)));
+        const double u = x / (kHalf + 1);
+        const double w = bessel(kShape * std::sqrt(1 - u * u)) / bessel(kShape);
+        row[k] = std::sin(kPi * x) / (kPi * x) * w;
         sum += row[k];
       }
       for (auto& v : row) { v /= sum; loud += std::abs(v); }
@@ -90,7 +92,14 @@ class OutputLimiter {
   }
 
  private:
-  static constexpr std::size_t kHalf = 24, kPhases = 8;
+  static constexpr std::size_t kHalf = 24, kPhases = 16;
+  static constexpr double kShape = 4;
+
+  static double bessel(double x) {
+    double sum = 1, term = 1;
+    for (int k = 1; k < 30; ++k) { term *= (x / 2 / k) * (x / 2 / k); sum += term; }
+    return sum;
+  }
 
   void count(std::size_t& since, bool now) { since = now ? 0 : std::min(since + 1, size_); }
 

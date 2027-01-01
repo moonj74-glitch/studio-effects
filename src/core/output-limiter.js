@@ -1,16 +1,24 @@
 'use strict';
 // Safety limiter: the last stage after every effect, never an effect of its own.
 // Holds the true peak (the curve between the samples, which a player or an MP3 encoder rebuilds) at or under
-// -1 dB. Sound that is already under it passes through bit for bit, only later by `latency` samples.
+// -1 dB. Sound that stays under -1.1 dB passes through bit for bit, only later by `latency` samples.
 // Claude (claude-opus-5-6), 2027-01-01. native/src/output_limiter.h is the same code in C++.
 
 const CEILING_DB = -1;                       // what is promised
-const TARGET = Math.pow(10, -1.2 / 20);      // what it aims at: room for what 8 points per sample can miss
+const TARGET = Math.pow(10, -1.1 / 20);      // what it aims at: room for what 16 points per sample can miss
 const HALF = 24;                             // samples on each side used to rebuild the curve
-const PHASES = 8;                            // points per sample
+const PHASES = 16;                           // points per sample
 const RELEASE_SECONDS = 0.08;
 
-// Windowed-sinc weights for the points 1/8 .. 7/8 of the way from one sample to the next.
+// Bessel I0, for the Kaiser window: of the windows tried it holds the ceiling best close to the top of the range.
+function bessel(x) {
+  let sum = 1, term = 1;
+  for (let k = 1; k < 30; k++) { term *= (x / 2 / k) * (x / 2 / k); sum += term; }
+  return sum;
+}
+const SHAPE = 4;
+
+// Windowed-sinc weights for the points 1/16 .. 15/16 of the way from one sample to the next.
 const WEIGHTS = (() => {
   const rows = [];
   for (let phase = 1; phase < PHASES; phase++) {
@@ -18,7 +26,8 @@ const WEIGHTS = (() => {
     let sum = 0;
     for (let k = 0; k < 2 * HALF; k++) {
       const x = k - (HALF - 1) - phase / PHASES;               // distance from the point to sample k
-      const w = Math.cos(Math.PI * x / (2 * (HALF + 1)));
+      const u = x / (HALF + 1);
+      const w = bessel(SHAPE * Math.sqrt(1 - u * u)) / bessel(SHAPE);
       row[k] = Math.sin(Math.PI * x) / (Math.PI * x) * w;      // x is never a whole number here
       sum += row[k];
     }
@@ -131,20 +140,27 @@ function limitWhole(sampleRate, left, right, checkpoint = () => {}) {
 
 // The highest point of the curve through the samples of a whole sound, in dB. For reports and tests.
 function truePeakDb(left, right, points = 16) {
+  const reach = 64, rows = [], most = new Float64Array(reach);
+  for (let p = 1; p < points; p++) {
+    const row = new Float64Array(reach);
+    for (let k = 0; k < reach; k++) {
+      const x = k - 31 - p / points;
+      row[k] = Math.sin(Math.PI * x) / (Math.PI * x) * (0.5 + 0.5 * Math.cos(Math.PI * x / 33));
+      most[k] = Math.max(most[k], Math.abs(row[k]));
+    }
+    rows.push(row);
+  }
   let top = 0;
+  for (const data of right ? [left, right] : [left]) for (const v of data) top = Math.max(top, Math.abs(v));
   for (const data of right ? [left, right] : [left]) {
-    for (let i = 0; i < data.length; i++) {
-      top = Math.max(top, Math.abs(data[i]));
-      const near = Math.max(Math.abs(data[i]), i + 1 < data.length ? Math.abs(data[i + 1]) : 0);
-      if (near * 2.5 < top) continue;        // far too low to hold the highest point
-      for (let p = 1; p < points; p++) {
+    for (let i = 0; i + 1 < data.length; i++) {
+      const from = Math.max(0, 31 - i), to = Math.min(reach, data.length - i + 31);
+      let could = 0;                         // no point between these two samples can be higher than this
+      for (let k = from; k < to; k++) could += most[k] * Math.abs(data[i + k - 31]);
+      if (could <= top) continue;
+      for (const row of rows) {
         let sum = 0;
-        for (let k = -31; k <= 32; k++) {
-          const v = data[i + k];
-          if (!v) continue;
-          const x = k - p / points;
-          sum += v * Math.sin(Math.PI * x) / (Math.PI * x) * (0.5 + 0.5 * Math.cos(Math.PI * x / 33));
-        }
+        for (let k = from; k < to; k++) sum += data[i + k - 31] * row[k];
         top = Math.max(top, Math.abs(sum));
       }
     }

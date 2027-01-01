@@ -36,12 +36,13 @@ After every effect comes one shared last stage, `src/core/output-limiter.js`
 (`native/src/output_limiter.h` in C++). It holds the true peak, the curve a player
 or an MP3 encoder rebuilds between the samples, at or under -1 dB.
 
-- Sound that is already under -1 dB comes out unchanged, bit for bit.
+- Sound that stays under -1.1 dB comes out unchanged, bit for bit. It aims at -1.1 so that -1 is kept.
 - The limit of the promise: sound with a lot of energy at the very top, above about 0.47 of the sample rate
   (20.7 kHz at 44.1 kHz), can come out higher. The worst case measured: white noise through the EQ with every gain at +18 came to
   +0.5 dB on an exact meter, which is over full scale between the samples (Claude Code PC seat, January 1, 2027).
   That is noise, not music; FFmpeg's own meter never read over -0.5 dB.
-- It turns both sides down together, and starts 1.5 ms before the peak arrives.
+- It turns both sides down together, and starts at least 1.5 ms before the peak arrives (48 samples
+  before it at sample rates under 32 kHz, which is up to 6 ms at 8 kHz).
 - The report of each run says how far it had to turn down (`mostReducedDb`). A large
   number means the effect is set too high. The limiter keeps that safe, not pretty.
 - `safety=off` leaves it out, for measuring an effect by itself.
