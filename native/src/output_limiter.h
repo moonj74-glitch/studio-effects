@@ -54,6 +54,7 @@ class OutputLimiter {
     const std::size_t channels = right ? 2 : 1;
     for (std::size_t n = 0; n < frames; ++n) {
       double loud = 0;
+      if (!right) held_[1][at_] = 0;
       for (std::size_t ch = 0; ch < channels; ++ch) {
         const double v = ch ? right[n] : left[n];
         held_[ch][at_] = std::isfinite(v) ? v : 0;

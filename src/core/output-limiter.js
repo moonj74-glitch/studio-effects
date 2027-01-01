@@ -74,6 +74,7 @@ function createLimiter(sampleRate) {
     const channels = right ? 2 : 1;
     for (let n = 0; n < left.length; n++) {
       let loud = 0;
+      if (!right) held[1][at] = 0;           // or an old sound could come back when the right side does
       for (let ch = 0; ch < channels; ch++) {
         const v = ch ? right[n] : left[n];
         held[ch][at] = Number.isFinite(v) ? v : 0;
@@ -153,7 +154,7 @@ function truePeakDb(left, right, points = 16) {
   let top = 0;
   for (const data of right ? [left, right] : [left]) for (const v of data) top = Math.max(top, Math.abs(v));
   for (const data of right ? [left, right] : [left]) {
-    for (let i = 0; i + 1 < data.length; i++) {
+    for (let i = -reach / 2; i < data.length + reach / 2 - 1; i++) {     // the curve also rises before the first and after the last sample
       const from = Math.max(0, 31 - i), to = Math.min(reach, data.length - i + 31);
       let could = 0;                         // no point between these two samples can be higher than this
       for (let k = from; k < to; k++) could += most[k] * Math.abs(data[i + k - 31]);

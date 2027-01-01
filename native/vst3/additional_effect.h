@@ -77,7 +77,8 @@ class AdditionalEffect : public SingleComponentEffect {
     return SingleComponentEffect::setActive(active);
   }
 
-  tresult PLUGIN_API setProcessing(TBool /*state*/) SMTG_OVERRIDE {
+  tresult PLUGIN_API setProcessing(TBool state) SMTG_OVERRIDE {
+    if (state && core_) core_->reset();  // a new start never plays what was left from the last one
     return kResultOk;
   }
 
