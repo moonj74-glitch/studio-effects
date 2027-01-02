@@ -47,6 +47,15 @@ test('writeWav refuses to overwrite an existing file', () => {
   assert.throws(() => writeWav(file, 48000, left, null), /refusing to overwrite/);
 });
 
+test('a name that another window saves meanwhile is refused in plain words', () => {
+  const file = path.join(tempDir(), 'race.wav');
+  let other = false;
+  const meanwhile = last => { if (last && !other) { other = true; fs.writeFileSync(file, 'theirs'); } };
+  assert.throws(() => writeWav(file, 48000, sine(48000, 440, 0.01, 0.5), null, meanwhile), /another window saved this name first/);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'theirs');
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['race.wav']);
+});
+
 test('readWav reads 16-bit PCM produced by an external tool shape', () => {
   // Hand-build a minimal 16-bit PCM mono WAV buffer.
   const sr = 8000, frames = 8;

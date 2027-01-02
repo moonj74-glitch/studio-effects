@@ -161,7 +161,10 @@ function writeWav(filePath, sampleRate, left, right, checkpoint = () => {}) {
     checkpoint(true);
     if (!mine(staged)) throw new Error('the unfinished file was replaced by another one; nothing was saved');
     // A hard link publishes the complete file without replacing a racing writer.
-    fs.linkSync(staged, filePath);
+    try { fs.linkSync(staged, filePath); } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      throw new Error('another window saved this name first; refusing to overwrite it: ' + filePath);
+    }
     if (!mine(filePath)) {
       // The strange file loses the name it got here, but only while it still has its other one.
       const strange = look(filePath);
