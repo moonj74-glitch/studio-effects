@@ -122,7 +122,7 @@ class AdditionalEffect : public SingleComponentEffect {
         data.numSamples > maxBlock_) return kInvalidArgument;
     // Parameter-only flushes are valid even before a host has configured audio.
     if (data.numSamples == 0) {
-      if (core_) applyControlSnapshot();
+      applyControlSnapshot();
       if (data.inputParameterChanges) {
         const auto count = data.inputParameterChanges->getParameterCount();
         for (int32 i = 0; i < count; ++i) {
@@ -245,14 +245,15 @@ class AdditionalEffect : public SingleComponentEffect {
     for (std::size_t i = 0; i < specs_.size(); ++i) next[i] = desired_[i].load(std::memory_order_acquire);
     if (stateEpoch_.load(std::memory_order_acquire) != epoch) return;
     for (std::size_t i = 0; i < specs_.size(); ++i) {
-      if (next[i] != applied_[i] && core_->set(i, next[i])) applied_[i] = next[i];
+      // Before the first playing there is no sound to change, but the newest value still counts.
+      if (next[i] != applied_[i] && (!core_ || core_->set(i, next[i]))) applied_[i] = next[i];
     }
   }
   void applyAutomation(ParamID tag,double normalized) {
     const auto i = static_cast<std::size_t>(tag - 1000);
     const double value = toPlain(i, normalized);
     double previous = applied_[i];
-    if (core_ && value != previous && core_->set(i, value)) applied_[i] = value;
+    if (value != previous && (!core_ || core_->set(i, value))) applied_[i] = value;
     // Do not clobber a newer control/preset change that arrived mid-block.
     if (!(stateEpoch_.load(std::memory_order_acquire) & 1))
       desired_[i].compare_exchange_strong(previous, value, std::memory_order_acq_rel);

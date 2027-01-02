@@ -54,6 +54,7 @@ function create(sampleRate, options = {}) {
   for (const d of PARAM_DEFS) params[d.name] = d.default;
 
   const toneL = new Biquad(), toneR = new Biquad();
+  let stereo = false;
   const dcL = new OnePoleHighpass(sampleRate, DC_BLOCK_HZ);
   const dcR = new OnePoleHighpass(sampleRate, DC_BLOCK_HZ);
   let dirty = true;
@@ -97,6 +98,8 @@ function create(sampleRate, options = {}) {
     },
 
     process(left, right) {
+      if (stereo && !right) { dcR.reset(); toneR.reset(); }   // or it would sound when the right side is back
+      stereo = !!right;
       if (dirty) updateCoefficients();
       const n = left.length;
       const hasRight = right != null;

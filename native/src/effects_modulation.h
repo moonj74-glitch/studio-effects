@@ -47,6 +47,7 @@ class Chorus : public Core {
   }
 
   void process(float* left, float* right, std::size_t n) override {
+    sides(right);
     const double mix = p(2);
     const double dry = 1.0 - mix;
     const double wetGain = mix / static_cast<double>(kVoices);
@@ -99,6 +100,8 @@ class Chorus : public Core {
     if (i == 0) applyRate();
   }
 
+  void resetRight() override { lineR_.reset(); }
+
  private:
   static constexpr int kVoices = 3;
   static constexpr double kBaseDelayMs = 20.0;
@@ -141,6 +144,7 @@ class Flanger : public Core {
         lfoR_(sampleRate, 0.5, 0.25) {}
 
   void process(float* left, float* right, std::size_t n) override {
+    sides(right);
     const double mix = p(3);
     const double dry = 1.0 - mix;
     const double fb = p(2);
@@ -198,6 +202,8 @@ class Flanger : public Core {
     }
   }
 
+  void resetRight() override { lineR_.reset(); hpR_.reset(); }
+
  private:
   static constexpr double kBaseDelayMs = 2.75;
   static constexpr double kDevDelayMs = 2.25;
@@ -238,6 +244,7 @@ class Phaser : public Core {
   }
 
   void process(float* left, float* right, std::size_t n) override {
+    sides(right);
     const double mix = p(3);
     const double dry = 1.0 - mix;
     const double fb = p(2);
@@ -301,6 +308,8 @@ class Phaser : public Core {
     }
   }
 
+  void resetRight() override { x1R_.fill(0); y1R_.fill(0); fbR_ = 0; hpR_.reset(); }
+
  private:
   static constexpr int kStages = 4;
   static constexpr double kFMinHz = 200.0;
@@ -348,6 +357,7 @@ class Vibrato : public Core {
         lfo_(sampleRate, 5.0, 0.0) {}
 
   void process(float* left, float* right, std::size_t n) override {
+    sides(right);
     const double devSamples = (kDevDelayMs / 1000.0) * p(1) * sr_;
     for (std::size_t i = 0; i < n; ++i) {
       const double dSamples = baseSamples_ + devSamples * lfo_.process();
@@ -375,6 +385,8 @@ class Vibrato : public Core {
   void changed(std::size_t i) override {
     if (i == 0) lfo_.setRate(p(0));
   }
+
+  void resetRight() override { lineR_.reset(); }
 
  private:
   static constexpr double kBaseDelayMs = 5.0;

@@ -113,28 +113,39 @@ function writeWav(filePath, sampleRate, left, right, checkpoint = () => {}) {
   const staged = path.join(path.dirname(filePath), '.se-' + randomUUID() + '.part');
   // Ownership starts only after exclusive open. Never clean up the destination.
   const fd = fs.openSync(staged, 'wx+', 0o600);
+  // The file stays open to the end, so its number cannot go to another file. A name alone proves nothing: someone
+  // may have put another recording there meanwhile, and that one is neither published nor deleted.
+  const me = fs.fstatSync(fd, { bigint: true });
+  const mine = name => {
+    const there = fs.lstatSync(name, { bigint: true, throwIfNoEntry: false });
+    return !!there && there.ino === me.ino && there.dev === me.dev;
+  };
   try {
-    try {
-      for (let i = 0; i < buf.length;) {
-        checkpoint();
-        const n = fs.writeSync(fd, buf, i, Math.min(65536, buf.length - i), i);
-        if (!n) throw new Error('short WAV write');
-        i += n;
-      }
-      fs.fsyncSync(fd);
-      if (fs.fstatSync(fd).size !== buf.length) throw new Error('incorrect staged length');
-      const block = Buffer.alloc(65536);
-      for (let i = 0; i < buf.length; i += block.length) {
-        checkpoint();
-        const n = Math.min(block.length, buf.length - i);
-        if (fs.readSync(fd, block, 0, n, i) !== n ||
-            !block.subarray(0, n).equals(buf.subarray(i, i + n))) throw new Error('WAV verification failed');
-      }
-    } finally { fs.closeSync(fd); }
+    for (let i = 0; i < buf.length;) {
+      checkpoint();
+      const n = fs.writeSync(fd, buf, i, Math.min(65536, buf.length - i), i);
+      if (!n) throw new Error('short WAV write');
+      i += n;
+    }
+    fs.fsyncSync(fd);
+    if (fs.fstatSync(fd).size !== buf.length) throw new Error('incorrect staged length');
+    const block = Buffer.alloc(65536);
+    for (let i = 0; i < buf.length; i += block.length) {
+      checkpoint();
+      const n = Math.min(block.length, buf.length - i);
+      if (fs.readSync(fd, block, 0, n, i) !== n ||
+          !block.subarray(0, n).equals(buf.subarray(i, i + n))) throw new Error('WAV verification failed');
+    }
     checkpoint(true);
+    if (!mine(staged)) throw new Error('the unfinished file was replaced by another one; nothing was saved');
     // A hard link publishes the complete file without replacing a racing writer.
     fs.linkSync(staged, filePath);
-  } finally { fs.unlinkSync(staged); }
+    if (!mine(filePath)) throw new Error('another file took the place of the finished one: ' + filePath);
+  } finally {
+    const clean = mine(staged);
+    fs.closeSync(fd);
+    if (clean) fs.unlinkSync(staged);
+  }
 }
 
 module.exports = { readWav, writeWav, checkSize };

@@ -69,6 +69,7 @@ module.exports = {
     }
 
     const channels = [makeChannel(), makeChannel()];
+    let stereo = false;
     let amount = 0.5;
 
     return {
@@ -86,6 +87,8 @@ module.exports = {
         const a = amount;
         const n = left.length;
         const chL = channels[0];
+        if (stereo && !right) channels[1].reset();   // or it would sound when the right side is back
+        stereo = !!right;
         if (right == null) {
           for (let i = 0; i < n; i++) left[i] = chL.process(left[i], a);
         } else {

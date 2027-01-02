@@ -20,8 +20,16 @@
 #include <array>
 #include <cerrno>
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #include <io.h>
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -75,6 +83,37 @@ inline void wrfloat(std::vector<unsigned char>& b, size_t at, float v) {
   std::memcpy(&u, &v, 4);
   wr32(b, at, u);
 }
+
+// Which file is this, whatever its name? A name alone proves nothing: someone may have put another recording there.
+struct FileId {
+  uint64_t disk = 0, number = 0;
+  bool known = false;
+  bool operator==(const FileId& o) const { return known && o.known && disk == o.disk && number == o.number; }
+};
+#ifdef _WIN32
+inline FileId openFileId(HANDLE h) {
+  BY_HANDLE_FILE_INFORMATION i{};
+  if (h == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(h, &i)) return {};
+  return {i.dwVolumeSerialNumber, (uint64_t(i.nFileIndexHigh) << 32) | i.nFileIndexLow, true};
+}
+inline FileId fileId(FILE* f) { return openFileId(reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(f)))); }
+inline FileId fileId(const std::filesystem::path& path) {
+  const HANDLE h = CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                               OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  const FileId id = openFileId(h);
+  if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+  return id;
+}
+#else
+inline FileId fileId(FILE* f) {
+  struct stat s{};
+  return ::fstat(fileno(f), &s) ? FileId{} : FileId{uint64_t(s.st_dev), uint64_t(s.st_ino), true};
+}
+inline FileId fileId(const std::filesystem::path& path) {
+  struct stat s{};
+  return ::lstat(path.c_str(), &s) ? FileId{} : FileId{uint64_t(s.st_dev), uint64_t(s.st_ino), true};
+}
+#endif
 
 }  // namespace detail
 
@@ -211,6 +250,12 @@ inline void writeWav(const std::string& path, uint32_t sampleRate,
     if (f || errno != EEXIST) break;
   }
   if (!f) throw std::runtime_error("cannot create staging file");
+  const auto me = detail::fileId(f);
+#ifndef _WIN32
+  // Kept open to the end, so its number cannot go to another file. Windows never gives a number out twice.
+  struct Hold { int fd; ~Hold() { if (fd >= 0) ::close(fd); } } hold{::dup(fileno(f))};
+#endif
+  const auto clean = [&] { if (detail::fileId(stage) == me) fs::remove(stage); };  // never someone else's file
   try {
     std::array<unsigned char,65536> block;
     for (size_t i = 0; i < buf.size(); i += block.size()) {
@@ -236,13 +281,17 @@ inline void writeWav(const std::string& path, uint32_t sampleRate,
     f = nullptr;
     if (status) throw std::runtime_error("WAV close failed");
     checkpoint(); // Commit point. Hard linking cannot replace a concurrent destination.
+    if (!(detail::fileId(stage) == me))
+      throw std::runtime_error("the unfinished file was replaced by another one; nothing was saved");
     fs::create_hard_link(stage, path);
+    if (!(detail::fileId(fs::path(path)) == me))
+      throw std::runtime_error("another file took the place of the finished one: " + path);
   } catch (...) {
     if (f) std::fclose(f);
-    fs::remove(stage);
+    clean();
     throw;
   }
-  fs::remove(stage);
+  clean();
 }
 
 }  // namespace se

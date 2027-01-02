@@ -113,6 +113,58 @@ class Biquad {
   reset() { this.x1 = this.x2 = this.y1 = this.y2 = 0; }
 }
 
+// One EQ band that may be changed while it sounds. The biquad above keeps its own past output. When its settings jump
+// often enough, that past is read with the wrong settings each time and can grow without end. The same filter written
+// as two integrators cannot do that: whatever its settings do, with no sound coming in its two stores only get smaller.
+// So the biquad is heard until the first change, and from then on the integrators, which have listened all along.
+// A change is spread over 5 ms, or it would click.
+class EqBand {
+  constructor(kind) {
+    this.kind = kind;   // 'peaking', 'lowshelf' or 'highshelf'
+    this.still = new Biquad();
+    this.now = [0, 1, 1, 0, 0];   // g, k and how much of the input and of the two stores is heard
+    this.goal = this.now.slice();
+    this.step = [0, 0, 0, 0, 0];
+    this.reset();
+  }
+  set(sampleRate, f0, Q, gainDb) {
+    const A = Math.pow(10, gainDb / 40), t = Math.tan(Math.PI * f0 / sampleRate), goal = this.goal;
+    const next = this.kind === 'peaking' ? [t, 1 / (Q * A), 1, (A * A - 1) / (Q * A), 0]
+      : this.kind === 'lowshelf' ? [t / Math.sqrt(A), 1 / Q, 1, (A - 1) / Q, A * A - 1]
+      : [t * Math.sqrt(A), 1 / Q, A * A, (1 - A) * A / Q, 1 - A * A];
+    if (next.every((x, i) => x === goal[i])) return;
+    this.goal = next;
+    if (!this.played) {
+      this.now = next.slice();
+      this.still[this.kind](sampleRate, f0, Q, gainDb);
+      return;
+    }
+    this.moved = true;
+    this.left = Math.max(1, Math.round(sampleRate * 0.005));
+    this.step = next.map((x, i) => (x - this.now[i]) / this.left);
+  }
+  process(x) {
+    const c = this.now;
+    this.played = true;
+    if (this.left) {
+      if (--this.left) for (let i = 0; i < 5; i++) c[i] += this.step[i];
+      else for (let i = 0; i < 5; i++) c[i] = this.goal[i];
+    }
+    const g = c[0], a = 1 / (1 + g * (g + c[1]));
+    const v1 = a * (this.s1 + g * (x - this.s2)), v2 = this.s2 + g * v1;
+    this.s1 = 2 * v1 - this.s1;
+    this.s2 = 2 * v2 - this.s2;
+    return this.moved ? c[2] * x + c[3] * v1 + c[4] * v2 : this.still.process(x);
+  }
+  // After this the settings are put in place again by the next set(), as on a new band.
+  reset() {
+    this.s1 = this.s2 = this.left = 0;
+    this.played = this.moved = false;
+    this.goal = [NaN, NaN, NaN, NaN, NaN];
+    this.still.reset();
+  }
+}
+
 // Fractional delay line with linear interpolation.
 class DelayLine {
   constructor(maxSamples) {
@@ -168,6 +220,6 @@ class EnvelopeFollower {
 
 module.exports = {
   clamp, dbToLin, linToDb,
-  SoftClip, OnePoleLowpass, OnePoleHighpass, Biquad,
+  SoftClip, OnePoleLowpass, OnePoleHighpass, Biquad, EqBand,
   DelayLine, LFO, EnvelopeFollower
 };

@@ -61,6 +61,10 @@ or an MP3 encoder rebuilds between the samples, at or under -1 dB.
   only**: no Node APIs, no imports besides dsp-util, no per-sample allocation.
   They are the reference implementation a native wrapper must match.
 - `src/core/index.js` — registry (`listEffects()`, `getEffect(id)`).
+- Changing settings while it plays (2027-01-01): an EQ change is spread over 5 ms and cannot make the EQ run away; a new
+  echo time fades in over 10 ms; when the right side goes away, what it still held is wiped. With settings that stay
+  where they are, every effect gives the same bytes as before. A render never publishes or deletes a file that is not
+  its own, and an empty recording stays empty.
 - `src/wav.js` — RIFF/WAVE read (PCM 16/24/32, float32, mono/stereo) and
   float32 write. **Writes always refuse to overwrite existing files.**
 - `src/standalone.js` — offline CLI harness (below). Effect ids resolve only

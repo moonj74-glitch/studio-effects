@@ -46,6 +46,7 @@ module.exports = {
     const y1R = new Float32Array(STAGES);
     let fbL = 0;
     let fbR = 0;
+    let stereo = false;
     const hpL = new OnePoleHighpass(sr, FEEDBACK_HP_HZ);
     const hpR = new OnePoleHighpass(sr, FEEDBACK_HP_HZ);
     const lfoL = new LFO(sr, state.rate, 0);
@@ -91,6 +92,8 @@ module.exports = {
         }
       },
       process(left, right) {
+        if (stereo && !right) { x1R.fill(0); y1R.fill(0); fbR = 0; hpR.reset(); }   // or it would sound when the right side is back
+        stereo = !!right;
         const n = left.length;
         const mix = state.mix;
         const dry = 1 - mix;

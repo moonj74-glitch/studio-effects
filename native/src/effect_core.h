@@ -47,10 +47,17 @@ class Core {
   }
   double p(std::size_t i) const { return values_[i]; }
   virtual void changed(std::size_t) {}
+  // What the right side still holds is wiped when that side goes away, or it would sound when the side is back.
+  virtual void resetRight() {}
+  void sides(const float* right) {
+    if (stereo_ && !right) resetRight();
+    stereo_ = right != nullptr;
+  }
   double sr_;
  private:
   std::vector<Parameter> params_;
   std::vector<double> values_;
+  bool stereo_ = false;
 };
 
 class SoftClip {
@@ -93,6 +100,58 @@ class Biquad {
  private:
   Biquad& set(double b0,double b1,double b2,double a0,double a1,double a2){b0_=b0/a0;b1_=b1/a0;b2_=b2/a0;a1_=a1/a0;a2_=a2/a0;return *this;}
   double b0_=1,b1_=0,b2_=0,a1_=0,a2_=0,x1_=0,x2_=0,y1_=0,y2_=0;
+};
+
+// One EQ band that may be changed while it sounds. The biquad above keeps its own past output. When its settings jump
+// often enough, that past is read with the wrong settings each time and can grow without end. The same filter written
+// as two integrators cannot do that: whatever its settings do, with no sound coming in its two stores only get smaller.
+// So the biquad is heard until the first change, and from then on the integrators, which have listened all along.
+// A change is spread over 5 ms, or it would click. Same as EqBand in src/core/dsp-util.js.
+class EqBand {
+ public:
+  enum class Kind { Peaking, LowShelf, HighShelf };
+  explicit EqBand(Kind kind) : kind_(kind) { reset(); }
+  void set(double sr, double f0, double q, double gainDb) {
+    const double A = std::pow(10.0, gainDb / 40), t = std::tan(kPi * f0 / sr);
+    const std::array<double, 5> next =
+        kind_ == Kind::Peaking ? std::array<double, 5>{t, 1 / (q * A), 1, (A * A - 1) / (q * A), 0}
+        : kind_ == Kind::LowShelf ? std::array<double, 5>{t / std::sqrt(A), 1 / q, 1, (A - 1) / q, A * A - 1}
+        : std::array<double, 5>{t * std::sqrt(A), 1 / q, A * A, (1 - A) * A / q, 1 - A * A};
+    if (set_ && next == goal_) return;
+    goal_ = next;
+    set_ = true;
+    if (!played_) {
+      now_ = next;
+      if (kind_ == Kind::Peaking) still_.peaking(sr, f0, q, gainDb);
+      else if (kind_ == Kind::LowShelf) still_.lowshelf(sr, f0, q, gainDb);
+      else still_.highshelf(sr, f0, q, gainDb);
+      return;
+    }
+    moved_ = true;
+    left_ = std::max(1.0, std::round(sr * 0.005));
+    for (std::size_t i = 0; i < 5; ++i) step_[i] = (goal_[i] - now_[i]) / left_;
+  }
+  double process(double x) {
+    played_ = true;
+    if (left_ > 0) {
+      left_ -= 1;
+      if (left_ > 0) for (std::size_t i = 0; i < 5; ++i) now_[i] += step_[i];
+      else now_ = goal_;
+    }
+    const double g = now_[0], a = 1 / (1 + g * (g + now_[1]));
+    const double v1 = a * (s1_ + g * (x - s2_)), v2 = s2_ + g * v1;
+    s1_ = 2 * v1 - s1_;
+    s2_ = 2 * v2 - s2_;
+    return moved_ ? now_[2] * x + now_[3] * v1 + now_[4] * v2 : still_.process(x);
+  }
+  // After this the settings are put in place again by the next set(), as on a new band.
+  void reset() { s1_ = s2_ = left_ = 0; played_ = moved_ = set_ = false; still_.reset(); }
+ private:
+  Kind kind_;
+  Biquad still_;
+  std::array<double, 5> now_{0, 1, 1, 0, 0}, goal_{}, step_{};  // g, k and how much of the input and of the two stores is heard
+  double s1_ = 0, s2_ = 0, left_ = 0;
+  bool played_ = false, moved_ = false, set_ = false;
 };
 
 class DelayLine {

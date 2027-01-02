@@ -28,32 +28,14 @@ class Delay : public Core {
   }
 
   void process(float* left, float* right, std::size_t n) override {
-    const double mix = p(2);
-    const double dry = 1 - mix;
-    const double fb = p(1);
-    const bool pp = p(4) >= 0.5;
-    const double rp = readPos_;
-    if (right == nullptr) {
-      for (std::size_t i = 0; i < n; ++i) {
-        const double inL = left[i];
-        const double dL = lineL_.read(rp);
-        const double fL = lpL_.process(dL);
-        lineL_.write(inL + fb * fL);
-        left[i] = static_cast<float>(inL * dry + mix * dL);
-      }
-      return;
-    }
-    for (std::size_t i = 0; i < n; ++i) {
-      const double inL = left[i];
-      const double inR = right[i];
-      const double dL = lineL_.read(rp);
-      const double dR = lineR_.read(rp);
-      const double fL = lpL_.process(dL);
-      const double fR = lpR_.process(dR);
-      lineL_.write(inL + fb * (pp ? fR : fL));
-      lineR_.write(inR + fb * (pp ? fL : fR));
-      left[i] = static_cast<float>(inL * dry + mix * dL);
-      right[i] = static_cast<float>(inR * dry + mix * dR);
+    sides(right);
+    if (!played_) newPos_ = readPos_;
+    played_ = played_ || n > 0;
+    for (std::size_t from = 0; from < n;) {
+      if (!fade_ && newPos_ != readPos_) { oldPos_ = newPos_; newPos_ = readPos_; fade_ = fadeLength_; }
+      const std::size_t to = fade_ ? std::min(n, from + fade_) : n;
+      run(left, right, from, to);
+      from = to;
     }
   }
 
@@ -62,9 +44,13 @@ class Delay : public Core {
     lineR_.reset();
     lpL_.reset();
     lpR_.reset();
+    fade_ = 0;
+    played_ = false;
   }
 
-  std::size_t tailSamples() const override { return p(2) == 0 ? 0 : tail_; }
+  std::size_t tailSamples() const override {
+    return p(2) == 0 ? 0 : tail_ + (fade_ || (newPos_ != readPos_ && played_) ? 2 * fadeLength_ : 0);
+  }
 
  protected:
   void changed(std::size_t index) override {
@@ -76,8 +62,40 @@ class Delay : public Core {
       updateDerived();
     }
   }
+  void resetRight() override { lineR_.reset(); lpR_.reset(); }
 
  private:
+  // While a new time fades in, both places are heard, together always at full strength.
+  double read(const DelayLine& line) const {
+    if (!fade_) return line.read(newPos_);
+    const double part = static_cast<double>(fade_) / static_cast<double>(fadeLength_ + 1);
+    return part * line.read(oldPos_) + (1 - part) * line.read(newPos_);
+  }
+
+  void run(float* left, float* right, std::size_t from, std::size_t to) {
+    const double mix = p(2);
+    const double dry = 1 - mix;
+    const double fb = p(1);
+    const bool pp = p(4) >= 0.5;
+    for (std::size_t i = from; i < to; ++i) {
+      const double inL = left[i];
+      const double dL = read(lineL_);
+      const double fL = lpL_.process(dL);
+      if (right) {
+        const double inR = right[i];
+        const double dR = read(lineR_);
+        const double fR = lpR_.process(dR);
+        lineL_.write(inL + fb * (pp ? fR : fL));
+        lineR_.write(inR + fb * (pp ? fL : fR));
+        right[i] = static_cast<float>(inR * dry + mix * dR);
+      } else {
+        lineL_.write(inL + fb * fL);
+      }
+      left[i] = static_cast<float>(inL * dry + mix * dL);
+      if (fade_) --fade_;
+    }
+  }
+
   static constexpr double kMaxTimeMs = 2000.0;
   static constexpr double kTailCapSec = 10.0;
   static constexpr double kTailTargetDb = -60.0;
@@ -105,6 +123,11 @@ class Delay : public Core {
   OnePoleLowpass lpL_;
   OnePoleLowpass lpR_;
   double readPos_ = 0;
+  // A new time fades in over the old one for 10 ms, or the jump would click.
+  double oldPos_ = 0, newPos_ = 0;
+  std::size_t fadeLength_ = static_cast<std::size_t>(std::max(1.0, std::round(0.01 * sr_)));
+  std::size_t fade_ = 0;
+  bool played_ = false;
   std::size_t tail_ = 1;
 };
 

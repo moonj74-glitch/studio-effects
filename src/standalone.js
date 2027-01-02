@@ -78,7 +78,7 @@ function main(argv, checkpoint = () => {}) {
       effectiveCutoffsHz[name] = Math.min(fx.getParameter(name), 0.45 * wav.sampleRate);
   }
   const frames = wav.left.length;
-  const tail = fx.tailSamples;
+  const tail = frames ? fx.tailSamples : 0;   // an empty recording has no echo either
   checkSize(frames + tail, wav.right ? 2 : 1);
   // A static flat EQ is identity. Avoid roundoff near tone zero crossings.
   const flatEq = effectId === 'eq' &&

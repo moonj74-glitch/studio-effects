@@ -29,6 +29,7 @@ module.exports = {
 
     const lineL = new DelayLine(maxDelaySamples);
     const lineR = new DelayLine(maxDelaySamples);
+    let stereo = false;
     const hpL = new OnePoleHighpass(sr, FEEDBACK_HP_HZ);
     const hpR = new OnePoleHighpass(sr, FEEDBACK_HP_HZ);
     const lfoL = new LFO(sr, state.rate, 0);
@@ -74,6 +75,8 @@ module.exports = {
         }
       },
       process(left, right) {
+        if (stereo && !right) { lineR.reset(); hpR.reset(); }   // or it would sound when the right side is back
+        stereo = !!right;
         const n = left.length;
         const mix = state.mix;
         const dry = 1 - mix;

@@ -10,6 +10,7 @@ const { clamp, DelayLine, OnePoleLowpass } = require('./dsp-util');
 const MAX_TIME_MS = 2000;
 const TAIL_CAP_SEC = 10;      // sane maximum tail flush
 const TAIL_TARGET_DB = -60;   // feedback decay target for tailSamples
+const FADE_SEC = 0.01;        // a new time fades in over the old one, or the jump would click
 
 module.exports = {
   id: 'delay',
@@ -34,6 +35,11 @@ module.exports = {
     const lpR = new OnePoleLowpass(sr, state.toneHz);
 
     let readPos = 0;      // read-before-write position giving exactly timeMs
+    let oldPos = 0;       // where the sound still comes from while a new time fades in
+    const fadeLength = Math.max(1, Math.round(FADE_SEC * sr));
+    let fade = 0;         // samples of the fade still to come
+    let newPos = 0;       // the time in use, or the one that is fading in
+    let played = false, stereo = false;
     let tailSamples = 1;
 
     function updateDerived() {
@@ -63,6 +69,47 @@ module.exports = {
       { name: 'toneHz', min: 500, max: 20000, default: 6000, unit: 'Hz' },
       { name: 'pingPong', min: 0, max: 1, default: 0 },
     ];
+
+    // While a new time fades in, both places are heard, together always at full strength.
+    function read(line) {
+      if (!fade) return line.read(newPos);
+      const part = fade / (fadeLength + 1);
+      return part * line.read(oldPos) + (1 - part) * line.read(newPos);
+    }
+
+    function run(left, right, from, to) {
+      const mix = state.mix;
+      const dry = 1 - mix;
+      const fb = state.feedback;
+      const pp = state.pingPong >= 0.5;
+      if (right === null || right === undefined) {
+        // Mono: single delay line on the left channel.
+        for (let i = from; i < to; i++) {
+          const inL = left[i];
+          const dL = read(lineL);
+          const fL = lpL.process(dL);
+          lineL.write(inL + fb * fL);
+          left[i] = inL * dry + mix * dL;
+          if (fade) fade--;
+        }
+        return;
+      }
+      for (let i = from; i < to; i++) {
+        const inL = left[i];
+        const inR = right[i];
+        const dL = read(lineL);
+        const dR = read(lineR);
+        const fL = lpL.process(dL);
+        const fR = lpR.process(dR);
+        // Ping-pong cross-feeds: each line is fed from the other channel's
+        // filtered output, so repeats alternate L, R, L, R...
+        lineL.write(inL + fb * (pp ? fR : fL));
+        lineR.write(inR + fb * (pp ? fL : fR));
+        left[i] = inL * dry + mix * dL;
+        right[i] = inR * dry + mix * dR;
+        if (fade) fade--;
+      }
+    }
 
     const fx = {
       parameters,
@@ -105,35 +152,15 @@ module.exports = {
       },
       process(left, right) {
         const n = left.length;
-        const mix = state.mix;
-        const dry = 1 - mix;
-        const fb = state.feedback;
-        const pp = state.pingPong >= 0.5;
-        const rp = readPos;
-        if (right === null || right === undefined) {
-          // Mono: single delay line on the left channel.
-          for (let i = 0; i < n; i++) {
-            const inL = left[i];
-            const dL = lineL.read(rp);
-            const fL = lpL.process(dL);
-            lineL.write(inL + fb * fL);
-            left[i] = inL * dry + mix * dL;
-          }
-          return;
-        }
-        for (let i = 0; i < n; i++) {
-          const inL = left[i];
-          const inR = right[i];
-          const dL = lineL.read(rp);
-          const dR = lineR.read(rp);
-          const fL = lpL.process(dL);
-          const fR = lpR.process(dR);
-          // Ping-pong cross-feeds: each line is fed from the other channel's
-          // filtered output, so repeats alternate L, R, L, R...
-          lineL.write(inL + fb * (pp ? fR : fL));
-          lineR.write(inR + fb * (pp ? fL : fR));
-          left[i] = inL * dry + mix * dL;
-          right[i] = inR * dry + mix * dR;
+        if (stereo && !right) { lineR.reset(); lpR.reset(); }   // or it would sound when the right side is back
+        stereo = !!right;
+        if (!played) newPos = readPos;
+        played = played || n > 0;
+        for (let from = 0; from < n;) {
+          if (!fade && newPos !== readPos) { oldPos = newPos; newPos = readPos; fade = fadeLength; }
+          const to = fade ? Math.min(n, from + fade) : n;
+          run(left, right, from, to);
+          from = to;
         }
       },
       reset() {
@@ -141,10 +168,12 @@ module.exports = {
         lineR.reset();
         lpL.reset();
         lpR.reset();
+        fade = 0;
+        played = false;
       },
     };
     Object.defineProperty(fx, 'tailSamples', {
-      get: () => state.mix === 0 ? 0 : tailSamples,
+      get: () => state.mix === 0 ? 0 : tailSamples + (fade || newPos !== readPos && played ? 2 * fadeLength : 0),
       enumerable: true,
     });
     return fx;

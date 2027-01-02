@@ -30,6 +30,7 @@ module.exports = {
 
     const lineL = new DelayLine(maxDelaySamples);
     const lineR = new DelayLine(maxDelaySamples);
+    let stereo = false;
 
     // Per-voice LFO phases; right channel offset for stereo spread.
     const phaseL = [];
@@ -84,6 +85,8 @@ module.exports = {
         }
       },
       process(left, right) {
+        if (stereo && !right) { lineR.reset(); }   // or it would sound when the right side is back
+        stereo = !!right;
         const n = left.length;
         const mix = state.mix;
         const dry = 1 - mix;

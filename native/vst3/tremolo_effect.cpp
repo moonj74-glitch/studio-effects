@@ -129,22 +129,25 @@ tresult PLUGIN_API SeTremoloEffect::process(ProcessData& data) {
   if (data.symbolicSampleSize != kSample32) return kInternalError;
   if (data.numSamples < 0) return kInvalidArgument;
 
-  // 1) parameter changes for this block (last point wins, like the JS CLI's
-  //    apply-then-process order per block)
-  if (data.inputParameterChanges) {
-    const int32 count = data.inputParameterChanges->getParameterCount();
-    for (int32 i = 0; i < count; ++i) {
-      IParamValueQueue* queue = data.inputParameterChanges->getParameterData(i);
+  // Every change counts from its own sample on. Without sound to play, only the last value of each setting matters.
+  IParameterChanges* changes = data.inputParameterChanges;
+  const int32 queues = changes ? changes->getParameterCount() : 0;
+  const auto lastValues = [&] {
+    for (int32 i = 0; i < queues; ++i) {
+      IParamValueQueue* queue = changes->getParameterData(i);
       if (!queue || queue->getPointCount() <= 0) continue;
       ParamValue value = 0.0;
       int32 sampleOffset = 0;
       if (queue->getPoint(queue->getPointCount() - 1, sampleOffset, value) == kResultOk)
         setParamNormalized(queue->getParameterId(), value);
     }
-  }
+  };
 
   // Hosts can flush automation with no sample frames or audio buffers.
-  if (data.numSamples == 0 || data.numInputs < 1 || data.numOutputs < 1) return kResultOk;
+  if (data.numSamples == 0 || data.numInputs < 1 || data.numOutputs < 1) {
+    lastValues();
+    return kResultOk;
+  }
   if (!data.inputs || !data.outputs) return kInvalidArgument;
   ensureEngine();
   if (!engine_) return kInternalError;
@@ -167,10 +170,36 @@ tresult PLUGIN_API SeTremoloEffect::process(ProcessData& data) {
   for (int32 ch = 0; ch < channels; ++ch) {
     if (inCh[ch] != outCh[ch]) std::memcpy(outCh[ch], inCh[ch], sizeof(float) * n);
   }
-  if (channels >= 2)
-    engine_->process(outCh[0], outCh[1], static_cast<size_t>(n));
-  else
-    engine_->process(outCh[0], nullptr, static_cast<size_t>(n));
+  // One place mark for each of the two settings, so that many changes cost no more than one look at each.
+  struct Mark { IParamValueQueue* queue = nullptr; int32 next = 0; } marks[2];
+  for (int32 i = 0; i < queues; ++i) {
+    IParamValueQueue* queue = changes->getParameterData(i);
+    if (!queue) continue;
+    if (queue->getParameterId() == kParamRate) marks[0].queue = queue;
+    else if (queue->getParameterId() == kParamDepth) marks[1].queue = queue;
+  }
+  int32 position = 0;
+  while (position < n) {
+    int32 until = n;
+    for (Mark& mark : marks) {
+      while (mark.queue && mark.next < mark.queue->getPointCount()) {
+        ParamValue value = 0.0;
+        int32 at = 0;
+        if (mark.queue->getPoint(mark.next, at, value) == kResultOk) {
+          if (at > position) {
+            until = std::min(until, at);
+            break;
+          }
+          setParamNormalized(mark.queue->getParameterId(), value);
+        }
+        ++mark.next;
+      }
+    }
+    engine_->process(outCh[0] + position, channels >= 2 ? outCh[1] + position : nullptr,
+                     static_cast<size_t>(until - position));
+    position = until;
+  }
+  lastValues();  // also a change that the host placed after the last sample
 
   // mark outputs as non-silent (tremolo of silence is silence, but the host
   // silence flags must not be trusted blindly after processing)

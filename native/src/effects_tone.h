@@ -14,6 +14,7 @@ class SonicMaximizer : public Core {
   }
 
   void process(float* left, float* right, std::size_t n) override {
+    sides(right);
     const double amount = p(0);
     for (std::size_t i = 0; i < n; ++i) {
       left[i] = static_cast<float>(channels_[0].process(left[i], amount, alignSamples_));
@@ -36,6 +37,8 @@ class SonicMaximizer : public Core {
       channel.shelf.highshelf(sr_, kShelfHz, kQ, shelfDb);
     }
   }
+
+  void resetRight() override { channels_[1].reset(); }
 
  private:
   static constexpr double kSplitHz = 1000;
@@ -84,6 +87,7 @@ class LoudnessMaximizer : public Core {
         channels_{Channel(sampleRate), Channel(sampleRate)} {}
 
   void process(float* left, float* right, std::size_t n) override {
+    sides(right);
     const double amount = p(0);
     const double makeup = dbToLin(amount * 6);
     for (std::size_t i = 0; i < n; ++i) {
@@ -97,6 +101,9 @@ class LoudnessMaximizer : public Core {
   void reset() override {
     for (auto& channel : channels_) channel.env.reset();
   }
+
+ protected:
+  void resetRight() override { channels_[1].env.reset(); }
 
  private:
   struct Channel {
@@ -127,6 +134,7 @@ class HarmonicMaximizer : public Core {
   }
 
   void process(float* left, float* right, std::size_t n) override {
+    sides(right);
     const double amount = p(0);
     for (std::size_t i = 0; i < n; ++i) {
       left[i] = static_cast<float>(channels_[0].process(left[i], amount));
@@ -147,6 +155,8 @@ class HarmonicMaximizer : public Core {
     const double drive = 1 + p(0) * (8 - 1);
     for (auto& channel : channels_) channel.shaper.drive = drive;
   }
+
+  void resetRight() override { channels_[1].reset(); }
 
  private:
   static constexpr double kQ = 0.7071067811865475244;
@@ -209,6 +219,7 @@ class BassEnhancer : public Core {
         channels_{Channel(sampleRate), Channel(sampleRate)} {}
 
   void process(float* left, float* right, std::size_t n) override {
+    sides(right);
     const double amount = p(0);
     for (std::size_t i = 0; i < n; ++i) {
       left[i] = static_cast<float>(channels_[0].process(left[i], amount));
@@ -223,6 +234,9 @@ class BassEnhancer : public Core {
   }
 
   std::size_t tailSamples() const override { return p(0) == 0 ? 0 : static_cast<size_t>(std::ceil(sr_ * 2.5)); }
+
+ protected:
+  void resetRight() override { channels_[1].reset(); }
 
  private:
   static constexpr double kQ = 0.7071067811865475244;
@@ -308,6 +322,7 @@ class Drive : public Core {
   // the ceiling, so a steady tone gets a constant (non-modulating) gain and the
   // tone lowpass attenuation is not refilled by gain-modulation sidebands.
   void process(float* left, float* right, std::size_t n) override {
+    sides(right);
     if (dirty_) updateCoefficients();
     if (n == 0) return;
     if (gain_ == 0) gain_ = driveGain_;
@@ -391,6 +406,8 @@ class Drive : public Core {
 
  protected:
   void changed(std::size_t) override { dirty_ = true; }
+
+  void resetRight() override { channels_[1].reset(); }
 
  private:
   static constexpr double kQ = 0.7071067811865475244;

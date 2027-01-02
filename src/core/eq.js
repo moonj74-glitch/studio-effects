@@ -4,7 +4,7 @@
 // when a parameter changes (dirty flag), never per sample.
 // Pure JS math only: no Node APIs, no per-sample allocation.
 
-const { clamp, Biquad } = require('./dsp-util');
+const { clamp, EqBand } = require('./dsp-util');
 
 const PARAM_DEFS = [
   { name: 'lowFreqHz', min: 20, max: 500, default: 120, unit: 'Hz' },
@@ -22,9 +22,9 @@ function create(sampleRate, options = {}) {
   const params = {};
   for (const d of PARAM_DEFS) params[d.name] = d.default;
 
-  const lowL = new Biquad(), midL = new Biquad(), highL = new Biquad();
-  const lowR = new Biquad(), midR = new Biquad(), highR = new Biquad();
-  let dirty = true;
+  const lowL = new EqBand('lowshelf'), midL = new EqBand('peaking'), highL = new EqBand('highshelf');
+  const lowR = new EqBand('lowshelf'), midR = new EqBand('peaking'), highR = new EqBand('highshelf');
+  let dirty = true, stereo = false;
 
   // Keep cutoffs below Nyquist even for low sample rates.
   function safeFreq(hz) {
@@ -34,9 +34,9 @@ function create(sampleRate, options = {}) {
   function updateCoefficients() {
     const bands = [[lowL, midL, highL], [lowR, midR, highR]];
     for (const [lo, mid, hi] of bands) {
-      lo.lowshelf(sampleRate, safeFreq(params.lowFreqHz), SHELF_Q, params.lowGainDb);
-      mid.peaking(sampleRate, safeFreq(params.midFreqHz), params.midQ, params.midGainDb);
-      hi.highshelf(sampleRate, safeFreq(params.highFreqHz), SHELF_Q, params.highGainDb);
+      lo.set(sampleRate, safeFreq(params.lowFreqHz), SHELF_Q, params.lowGainDb);
+      mid.set(sampleRate, safeFreq(params.midFreqHz), params.midQ, params.midGainDb);
+      hi.set(sampleRate, safeFreq(params.highFreqHz), SHELF_Q, params.highGainDb);
     }
     dirty = false;
   }
@@ -63,6 +63,8 @@ function create(sampleRate, options = {}) {
     },
 
     process(left, right) {
+      if (stereo && !right) { lowR.reset(); midR.reset(); highR.reset(); dirty = true; }   // or it would sound when the right side is back
+      stereo = !!right;
       if (dirty) updateCoefficients();
       const n = left.length;
       const hasRight = right != null;
@@ -85,6 +87,7 @@ function create(sampleRate, options = {}) {
     reset() {
       lowL.reset(); midL.reset(); highL.reset();
       lowR.reset(); midR.reset(); highR.reset();
+      dirty = true;
     },
 
     get tailSamples() {

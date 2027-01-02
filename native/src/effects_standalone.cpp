@@ -52,7 +52,7 @@ int main(int argc,char** argv) {
       if ((effect=="eq" && name.find("FreqHz")!=std::string::npos) || (effect=="drive" && name=="toneHz"))
         cutoffs[name]=std::min(core->get(i),0.45*wav.sampleRate);
     }
-    const std::size_t frames=wav.left.size(),tail=core->tailSamples();
+    const std::size_t frames=wav.left.size(),tail=frames?core->tailSamples():0;  // an empty recording has no echo either
     const bool stereo=wav.stereo();
     se::checkSize(frames+tail,stereo?2:1);
     wav.left.resize(frames+tail,0);

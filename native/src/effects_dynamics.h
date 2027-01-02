@@ -240,6 +240,7 @@ class Eq : public Core {
         }) {}
 
   void process(float* left, float* right, std::size_t n) override {
+    sides(right);
     if (dirty_) {
       updateCoefficients();
     }
@@ -254,15 +255,16 @@ class Eq : public Core {
   }
 
   void reset() override {
-    for (auto& channel : channels_) {
-      channel.low.reset();
-      channel.mid.reset();
-      channel.high.reset();
-    }
+    for (auto& channel : channels_) channel.reset();
+    dirty_ = true;
   }
 
  protected:
   void changed(std::size_t) override {
+    dirty_ = true;
+  }
+  void resetRight() override {
+    channels_[1].reset();
     dirty_ = true;
   }
 
@@ -278,9 +280,15 @@ class Eq : public Core {
   };
 
   struct Channel {
-    Biquad low;
-    Biquad mid;
-    Biquad high;
+    EqBand low{EqBand::Kind::LowShelf};
+    EqBand mid{EqBand::Kind::Peaking};
+    EqBand high{EqBand::Kind::HighShelf};
+
+    void reset() {
+      low.reset();
+      mid.reset();
+      high.reset();
+    }
 
     double process(double x) {
       x = low.process(x);
@@ -300,9 +308,9 @@ class Eq : public Core {
     const double highFreq = safeFreq(p(kHighFreqHz));
 
     for (auto& channel : channels_) {
-      channel.low.lowshelf(sr_, lowFreq, shelfQ, p(kLowGainDb));
-      channel.mid.peaking(sr_, midFreq, p(kMidQ), p(kMidGainDb));
-      channel.high.highshelf(sr_, highFreq, shelfQ, p(kHighGainDb));
+      channel.low.set(sr_, lowFreq, shelfQ, p(kLowGainDb));
+      channel.mid.set(sr_, midFreq, p(kMidQ), p(kMidGainDb));
+      channel.high.set(sr_, highFreq, shelfQ, p(kHighGainDb));
     }
     dirty_ = false;
   }

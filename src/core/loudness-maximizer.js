@@ -36,7 +36,7 @@ module.exports = {
     }
 
     const channels = [makeChannel(), makeChannel()];
-    let amount = 0.5;
+    let amount = 0.5, stereo = false;
 
     return {
       parameters: [{ name: 'amount', min: 0, max: 1, default: 0.5 }],
@@ -54,6 +54,8 @@ module.exports = {
         const makeup = dbToLin(a * MAX_MAKEUP_DB);
         const n = left.length;
         const chL = channels[0];
+        if (stereo && !right) channels[1].reset();   // or its old loudness would count when the right side is back
+        stereo = !!right;
         if (right == null) {
           for (let i = 0; i < n; i++) left[i] = chL.process(left[i], a, makeup);
         } else {

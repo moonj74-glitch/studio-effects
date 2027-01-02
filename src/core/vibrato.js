@@ -27,6 +27,7 @@ module.exports = {
 
     const lineL = new DelayLine(maxDelaySamples);
     const lineR = new DelayLine(maxDelaySamples);
+    let stereo = false;
     const lfo = new LFO(sr, state.rate, 0);
 
     const parameters = [
@@ -58,6 +59,8 @@ module.exports = {
         }
       },
       process(left, right) {
+        if (stereo && !right) { lineR.reset(); }   // or it would sound when the right side is back
+        stereo = !!right;
         const n = left.length;
         const devSamples = (DEV_DELAY_MS / 1000) * state.depth * sr;
         for (let i = 0; i < n; i++) {
