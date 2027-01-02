@@ -116,9 +116,15 @@ function writeWav(filePath, sampleRate, left, right, checkpoint = () => {}) {
   // The file stays open to the end, so its number cannot go to another file. A name alone proves nothing: someone
   // may have put another recording there meanwhile, and that one is neither published nor deleted.
   const me = fs.fstatSync(fd, { bigint: true });
-  const mine = name => {
-    const there = fs.lstatSync(name, { bigint: true, throwIfNoEntry: false });
-    return !!there && there.ino === me.ino && there.dev === me.dev;
+  const look = name => fs.lstatSync(name, { bigint: true, throwIfNoEntry: false });
+  const same = (a, b) => !!a && !!b && a.ino === b.ino && a.dev === b.dev;
+  const mine = name => same(look(name), me);
+  // Taken out of everyone's way first and looked at there: what is thrown away is this file, whatever lay under its name.
+  const discard = () => {
+    const away = staged + '.' + randomUUID();
+    fs.renameSync(staged, away);
+    if (mine(away)) fs.unlinkSync(away);
+    else if (!look(staged)) fs.renameSync(away, staged);
   };
   try {
     for (let i = 0; i < buf.length;) {
@@ -140,11 +146,16 @@ function writeWav(filePath, sampleRate, left, right, checkpoint = () => {}) {
     if (!mine(staged)) throw new Error('the unfinished file was replaced by another one; nothing was saved');
     // A hard link publishes the complete file without replacing a racing writer.
     fs.linkSync(staged, filePath);
-    if (!mine(filePath)) throw new Error('another file took the place of the finished one: ' + filePath);
+    if (!mine(filePath)) {
+      // The strange file loses the name it got here, but only while it still has its other one.
+      const strange = look(filePath);
+      if (strange && strange.nlink > 1n && same(strange, look(staged))) fs.unlinkSync(filePath);
+      throw new Error('another file took the place of the finished one; nothing was saved: ' + filePath);
+    }
   } finally {
-    const clean = mine(staged);
-    fs.closeSync(fd);
-    if (clean) fs.unlinkSync(staged);
+    try {
+      if (mine(staged)) discard();
+    } finally { fs.closeSync(fd); }
   }
 }
 

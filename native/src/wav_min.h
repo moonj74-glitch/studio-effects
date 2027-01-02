@@ -13,6 +13,7 @@
 #include <vector>
 #include <cmath>
 #include <filesystem>
+#include <memory>
 #include <fstream>
 #include <chrono>
 #include <csignal>
@@ -27,6 +28,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <fcntl.h>
 #include <io.h>
 #else
 #include <sys/stat.h>
@@ -84,35 +86,87 @@ inline void wrfloat(std::vector<unsigned char>& b, size_t at, float v) {
   wr32(b, at, u);
 }
 
-// Which file is this, whatever its name? A name alone proves nothing: someone may have put another recording there.
-struct FileId {
-  uint64_t disk = 0, number = 0;
-  bool known = false;
-  bool operator==(const FileId& o) const { return known && o.known && disk == o.disk && number == o.number; }
-};
+// The unfinished recording. Only this very file may get the final name or be thrown away, never another one that
+// someone put in its place.
 #ifdef _WIN32
-inline FileId openFileId(HANDLE h) {
-  BY_HANDLE_FILE_INFORMATION i{};
-  if (h == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(h, &i)) return {};
-  return {i.dwVolumeSerialNumber, (uint64_t(i.nFileIndexHigh) << 32) | i.nFileIndexLow, true};
-}
-inline FileId fileId(FILE* f) { return openFileId(reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(f)))); }
-inline FileId fileId(const std::filesystem::path& path) {
-  const HANDLE h = CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                               OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-  const FileId id = openFileId(h);
-  if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
-  return id;
-}
+// Written, named and removed through one open handle. Nobody can rename, delete or replace the file meanwhile.
+class Stage {
+ public:
+  explicit Stage(const std::filesystem::path& place) {
+    handle_ = CreateFileW(place.c_str(), GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ, nullptr, CREATE_NEW,
+                          FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle_ == INVALID_HANDLE_VALUE) { taken_ = GetLastError() == ERROR_FILE_EXISTS; return; }
+    const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(handle_), _O_RDWR | _O_BINARY);
+    if (fd < 0) { CloseHandle(handle_); return; }
+    file = _fdopen(fd, "w+b");  // closing it closes the handle
+    if (!file) _close(fd);
+  }
+  ~Stage() {
+    if (!file) return;
+    if (!published_) {
+      FILE_DISPOSITION_INFO gone{};
+      gone.DeleteFile = TRUE;
+      SetFileInformationByHandle(handle_, FileDispositionInfo, &gone, sizeof gone);
+    }
+    std::fclose(file);
+  }
+  void publish(const std::filesystem::path& path) {
+    const std::wstring name = std::filesystem::absolute(path).wstring();
+    std::vector<unsigned char> room(sizeof(FILE_RENAME_INFO) + name.size() * sizeof(wchar_t), 0);
+    auto* info = reinterpret_cast<FILE_RENAME_INFO*>(room.data());
+    info->ReplaceIfExists = FALSE;
+    info->FileNameLength = static_cast<DWORD>(name.size() * sizeof(wchar_t));
+    std::memcpy(info->FileName, name.data(), info->FileNameLength);
+    if (!SetFileInformationByHandle(handle_, FileRenameInfo, info, static_cast<DWORD>(room.size())))
+      throw std::runtime_error("the finished file could not get its name (Windows error " + std::to_string(GetLastError()) + ")");
+    published_ = true;
+  }
+  bool taken() const { return taken_; }
+  FILE* file = nullptr;
+ private:
+  HANDLE handle_ = INVALID_HANDLE_VALUE;
+  bool taken_ = false, published_ = false;
+};
 #else
-inline FileId fileId(FILE* f) {
-  struct stat s{};
-  return ::fstat(fileno(f), &s) ? FileId{} : FileId{uint64_t(s.st_dev), uint64_t(s.st_ino), true};
-}
-inline FileId fileId(const std::filesystem::path& path) {
-  struct stat s{};
-  return ::lstat(path.c_str(), &s) ? FileId{} : FileId{uint64_t(s.st_dev), uint64_t(s.st_ino), true};
-}
+class Stage {
+ public:
+  explicit Stage(const std::filesystem::path& place) : file(std::fopen(place.c_str(), "w+bx")), place_(place) {
+    if (!file) taken_ = errno == EEXIST;
+    else if (::fstat(fileno(file), &me_)) me_ = {};
+  }
+  ~Stage() {  // the file is open until here, so its number cannot have gone to another file
+    if (!file) return;
+    if (mine(place_)) {  // moved out of everyone's way first, and looked at there
+      std::filesystem::path away = place_;
+      away += ".away";
+      if (!::rename(place_.c_str(), away.c_str())) {
+        struct stat there{};
+        if (mine(away)) ::unlink(away.c_str());
+        else if (::lstat(place_.c_str(), &there)) (void)!::rename(away.c_str(), place_.c_str());
+      }
+    }
+    std::fclose(file);
+  }
+  void publish(const std::filesystem::path& path) {
+    if (!mine(place_)) throw std::runtime_error("the unfinished file was replaced by another one; nothing was saved");
+    std::filesystem::create_hard_link(place_, path);  // never replaces
+    if (mine(path)) return;
+    struct stat got{}, kept{};  // the strange file loses the name it got here, but only while it still has its other one
+    if (!::lstat(path.c_str(), &got) && !::lstat(place_.c_str(), &kept) && got.st_nlink > 1 && got.st_ino == kept.st_ino &&
+        got.st_dev == kept.st_dev) ::unlink(path.c_str());
+    throw std::runtime_error("another file took the place of the finished one; nothing was saved: " + path.string());
+  }
+  bool taken() const { return taken_; }
+  FILE* file = nullptr;
+ private:
+  bool mine(const std::filesystem::path& name) const {
+    struct stat there{};
+    return !::lstat(name.c_str(), &there) && there.st_ino == me_.st_ino && there.st_dev == me_.st_dev;
+  }
+  std::filesystem::path place_;
+  struct stat me_{};
+  bool taken_ = false;
+};
 #endif
 
 }  // namespace detail
@@ -240,58 +294,38 @@ inline void writeWav(const std::string& path, uint32_t sampleRate,
     if (channels == 2) detail::wrfloat(buf, 44 + (i * 2 + 1) * 4, right[i]);
   }
   namespace fs = std::filesystem;
-  fs::path stage;
-  FILE* f = nullptr;
+  std::unique_ptr<detail::Stage> stage;  // throws itself away unless it was published
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
   for (int i = 0; i < 64; ++i) {
     checkpoint();
-    stage = fs::path(path).parent_path() / (".se-" + std::to_string(stamp) + "-" + std::to_string(i) + ".part");
-    f = std::fopen(stage.string().c_str(), "w+bx");
-    if (f || errno != EEXIST) break;
+    stage = std::make_unique<detail::Stage>(
+        fs::path(path).parent_path() / (".se-" + std::to_string(stamp) + "-" + std::to_string(i) + ".part"));
+    if (stage->file || !stage->taken()) break;
   }
+  FILE* const f = stage->file;
   if (!f) throw std::runtime_error("cannot create staging file");
-  const auto me = detail::fileId(f);
-#ifndef _WIN32
-  // Kept open to the end, so its number cannot go to another file. Windows never gives a number out twice.
-  struct Hold { int fd; ~Hold() { if (fd >= 0) ::close(fd); } } hold{::dup(fileno(f))};
-#endif
-  const auto clean = [&] { if (detail::fileId(stage) == me) fs::remove(stage); };  // never someone else's file
-  try {
-    std::array<unsigned char,65536> block;
-    for (size_t i = 0; i < buf.size(); i += block.size()) {
-      checkpoint();
-      const size_t n = std::min(block.size(), buf.size()-i);
-      if (std::fwrite(buf.data()+i, 1, n, f) != n) throw std::runtime_error("short WAV write");
-    }
-    if (std::fflush(f)) throw std::runtime_error("WAV flush failed");
-#ifdef _WIN32
-    if (_commit(_fileno(f))) throw std::runtime_error("WAV sync failed");
-#else
-    if (::fsync(fileno(f))) throw std::runtime_error("WAV sync failed");
-#endif
-    if (std::fseek(f,0,SEEK_SET)) throw std::runtime_error("cannot verify WAV");
-    for (size_t i = 0; i < buf.size(); i += block.size()) {
-      checkpoint();
-      const size_t n = std::min(block.size(), buf.size()-i);
-      if (std::fread(block.data(),1,n,f) != n || std::memcmp(block.data(),buf.data()+i,n))
-        throw std::runtime_error("WAV verification failed");
-    }
-    if (std::fgetc(f) != EOF || std::ferror(f)) throw std::runtime_error("incorrect staged length");
-    const int status = std::fclose(f);
-    f = nullptr;
-    if (status) throw std::runtime_error("WAV close failed");
-    checkpoint(); // Commit point. Hard linking cannot replace a concurrent destination.
-    if (!(detail::fileId(stage) == me))
-      throw std::runtime_error("the unfinished file was replaced by another one; nothing was saved");
-    fs::create_hard_link(stage, path);
-    if (!(detail::fileId(fs::path(path)) == me))
-      throw std::runtime_error("another file took the place of the finished one: " + path);
-  } catch (...) {
-    if (f) std::fclose(f);
-    clean();
-    throw;
+  std::array<unsigned char,65536> block;
+  for (size_t i = 0; i < buf.size(); i += block.size()) {
+    checkpoint();
+    const size_t n = std::min(block.size(), buf.size()-i);
+    if (std::fwrite(buf.data()+i, 1, n, f) != n) throw std::runtime_error("short WAV write");
   }
-  clean();
+  if (std::fflush(f)) throw std::runtime_error("WAV flush failed");
+#ifdef _WIN32
+  if (_commit(_fileno(f))) throw std::runtime_error("WAV sync failed");
+#else
+  if (::fsync(fileno(f))) throw std::runtime_error("WAV sync failed");
+#endif
+  if (std::fseek(f,0,SEEK_SET)) throw std::runtime_error("cannot verify WAV");
+  for (size_t i = 0; i < buf.size(); i += block.size()) {
+    checkpoint();
+    const size_t n = std::min(block.size(), buf.size()-i);
+    if (std::fread(block.data(),1,n,f) != n || std::memcmp(block.data(),buf.data()+i,n))
+      throw std::runtime_error("WAV verification failed");
+  }
+  if (std::fgetc(f) != EOF || std::ferror(f)) throw std::runtime_error("incorrect staged length");
+  checkpoint(); // Commit point. The name is given only when it is free.
+  stage->publish(fs::path(path));
 }
 
 }  // namespace se
