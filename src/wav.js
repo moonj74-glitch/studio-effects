@@ -6,6 +6,19 @@
 const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+
+const WINDOWS = process.platform === 'win32';
+// Windows can hold a file: while it is open nobody else can open, rename, delete or replace it (EXLOCK), and it loses
+// its unfinished name by itself when it is closed (TEMPORARY). libuv knows both flags, Node only gives them no name.
+const HELD = fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_EXCL | 0x40 | 0x10000000;
+
+// TEMPORARY also marks the file itself as temporary, and Dropbox passes such files over. Node cannot take that mark off.
+function notTemporary(file) {
+  execFileSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+    ['-NoProfile', '-NonInteractive', '-Command', '[IO.File]::SetAttributes($env:SE_FILE, "Archive")'],
+    { env: { ...process.env, SE_FILE: path.resolve(file) }, windowsHide: true, stdio: 'pipe' });
+}
 
 function readWav(filePath, checkpoint = () => {}) {
   if (fs.statSync(filePath).size > 0xffffffff) throw new Error('WAV too large');
@@ -112,10 +125,12 @@ function writeWav(filePath, sampleRate, left, right, checkpoint = () => {}) {
   checkpoint();
   const staged = path.join(path.dirname(filePath), '.se-' + randomUUID() + '.part');
   // Ownership starts only after exclusive open. Never clean up the destination.
-  const fd = fs.openSync(staged, 'wx+', 0o600);
+  const fd = fs.openSync(staged, WINDOWS ? HELD : 'wx+', 0o600);
+  // Off Windows a file cannot be held, so it is looked at before and after every step.
   // The file stays open to the end, so its number cannot go to another file. A name alone proves nothing: someone
   // may have put another recording there meanwhile, and that one is neither published nor deleted.
-  const me = fs.fstatSync(fd, { bigint: true });
+  let me;
+  try { me = fs.fstatSync(fd, { bigint: true }); } catch (err) { fs.closeSync(fd); throw err; }
   const look = name => fs.lstatSync(name, { bigint: true, throwIfNoEntry: false });
   const same = (a, b) => !!a && !!b && a.ino === b.ino && a.dev === b.dev;
   const mine = name => same(look(name), me);
@@ -142,6 +157,7 @@ function writeWav(filePath, sampleRate, left, right, checkpoint = () => {}) {
       if (fs.readSync(fd, block, 0, n, i) !== n ||
           !block.subarray(0, n).equals(buf.subarray(i, i + n))) throw new Error('WAV verification failed');
     }
+    if (WINDOWS) notTemporary(staged);
     checkpoint(true);
     if (!mine(staged)) throw new Error('the unfinished file was replaced by another one; nothing was saved');
     // A hard link publishes the complete file without replacing a racing writer.
@@ -154,7 +170,7 @@ function writeWav(filePath, sampleRate, left, right, checkpoint = () => {}) {
     }
   } finally {
     try {
-      if (mine(staged)) discard();
+      if (!WINDOWS && mine(staged)) discard();
     } finally { fs.closeSync(fd); }
   }
 }

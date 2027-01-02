@@ -76,8 +76,10 @@ function replaceStage(dir, cancel) {
   return committing => {
     if (!committing) return;
     const stage = path.join(dir, fs.readdirSync(dir).find(x => x.endsWith('.part')));
-    fs.renameSync(stage, path.join(dir, 'original-stage'));
-    fs.renameSync(take, stage);
+    try {
+      fs.renameSync(stage, path.join(dir, 'original-stage'));
+      fs.renameSync(take, stage);
+    } catch (err) { if (process.platform !== 'win32' || err.code !== 'EBUSY') throw err; } // held: no exchange possible
     if (cancel) throw Error('cancelled');
   };
 }

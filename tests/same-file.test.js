@@ -21,10 +21,10 @@ for (const cancel of [false, true]) for (const step of STEPS) for (const when of
     const exchange = () => {
       busy = true;
       const part = fs.readdirSync(dir).find(name => name.endsWith('.part'));
-      if (part && fs.existsSync(other)) {
+      if (part && fs.existsSync(other)) try {
         real.renameSync(path.join(dir, part), path.join(dir, 'moved'));
         real.renameSync(other, path.join(dir, part));
-      }
+      } catch (err) { if (process.platform !== 'win32' || err.code !== 'EBUSY') throw err; } // held: no exchange possible
       busy = false;
     };
     fs[step] = (...args) => {
